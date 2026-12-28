@@ -81,7 +81,7 @@ private struct ObservationsView: View {
     var summary: String {
       switch self {
       case .library: "Imported notes, bookmarks and pages you have rated."
-      case .visits: "Pages recorded automatically while you use Arc."
+      case .visits: "Pages recorded automatically while you browse."
       case .general: "App startup and storage on this Mac."
       case .capture: "Choose which browsing activity Zevra can record."
       case .suggestions: "Control when AI is used and what it receives."
@@ -210,7 +210,7 @@ private struct ObservationsView: View {
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 4) {
           Text("Browsing history").font(.title.weight(.semibold))
-          Text("Pages recorded automatically while you use Arc.")
+          Text("Pages recorded automatically while you browse.")
             .font(.body).foregroundStyle(ZevraStyle.secondaryText)
           Text(
             "\(model.observations.count) \(model.observations.count == 1 ? "visit" : "visits") shown"
@@ -260,7 +260,7 @@ private struct ObservationsView: View {
           description: Text(
             isSearching
               ? "Try a different title or URL."
-              : "Spend a few seconds on an eligible page in Arc. Recorded visits appear here. Imported notes and bookmarks live in Saved materials."
+              : "Spend a few seconds on an eligible page in your browser. Recorded visits appear here. Imported notes and bookmarks live in Saved materials."
           )
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -509,7 +509,7 @@ private struct ObservationsView: View {
 
   private var captureSettings: some View {
     VStack(alignment: .leading, spacing: 24) {
-      settingsSection("Arc activity") {
+      settingsSection("Browser activity") {
         Toggle(
           "Record browsing activity",
           isOn: Binding(
@@ -518,6 +518,10 @@ private struct ObservationsView: View {
         .disabled(model.demo || model.storageFailed)
         Text("Saves page titles, links and estimated active time in Browsing history.")
           .foregroundStyle(ZevraStyle.secondaryText)
+        Text(
+          "Works with Chromium and WebKit browsers. Private windows are skipped in Chrome, Safari and Ardia; other browsers have not been checked."
+        )
+        .font(.callout).foregroundStyle(ZevraStyle.secondaryText)
         HStack(alignment: .top) {
           Label(
             model.accessibilityGranted ? "Accessibility enabled" : "Accessibility needed",
@@ -527,7 +531,7 @@ private struct ObservationsView: View {
           Button("Grant access…") { model.requestAccessibility() }
             .disabled(model.demo || model.accessibilityGranted)
         }
-        Text("Permission is used to identify the active Arc document.")
+        Text("Permission is used to identify the active browser page.")
           .font(.callout).foregroundStyle(ZevraStyle.secondaryText)
       }
       settingsSection("Site exclusions") {

@@ -13,7 +13,7 @@
 		978B8AE289BFADA7445DAD9E /* AttentionLogApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B804C4EFF97418FAC6A788B /* AttentionLogApp.swift */; };
 		B16F4F41E46479BC78A2BAD1 /* AttentionCore in Frameworks */ = {isa = PBXBuildFile; productRef = 375CD385E55389858B76E604 /* AttentionCore */; };
 		B93EE64F705AB240D02DD377 /* PersonalEvaluation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E86B9A99A07412062B4658F /* PersonalEvaluation.swift */; };
-		C3773770107DBB85940F25BA /* ArcReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413429F1C92F7C44E9883AA6 /* ArcReader.swift */; };
+		C3773770107DBB85940F25BA /* BrowserReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413429F1C92F7C44E9883AA6 /* BrowserReader.swift */; };
 		DB1577B7433E0219E93AFEA3 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45E7B40496CF504B77293F1C /* AppModel.swift */; };
 /* End PBXBuildFile section */
 
@@ -22,7 +22,7 @@
         C0DE00000000000000000004 /* ImportedLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportedLibraryView.swift; sourceTree = "<group>"; };
 		2FD0D65F25B4DC3654D8ED03 /* AttentionLog.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AttentionLog.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3E86B9A99A07412062B4658F /* PersonalEvaluation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalEvaluation.swift; sourceTree = "<group>"; };
-		413429F1C92F7C44E9883AA6 /* ArcReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArcReader.swift; sourceTree = "<group>"; };
+		413429F1C92F7C44E9883AA6 /* BrowserReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserReader.swift; sourceTree = "<group>"; };
 		45E7B40496CF504B77293F1C /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		514E2F26BEAD82D0EED27AA3 /* macos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = macos; path = .; sourceTree = SOURCE_ROOT; };
 		6B804C4EFF97418FAC6A788B /* AttentionLogApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionLogApp.swift; sourceTree = "<group>"; };
@@ -59,7 +59,7 @@
                 C0DE00000000000000000002 /* ImportReviewView.swift */,
                 C0DE00000000000000000004 /* ImportedLibraryView.swift */,
 				45E7B40496CF504B77293F1C /* AppModel.swift */,
-				413429F1C92F7C44E9883AA6 /* ArcReader.swift */,
+				413429F1C92F7C44E9883AA6 /* BrowserReader.swift */,
 				6B804C4EFF97418FAC6A788B /* AttentionLogApp.swift */,
 				7B6269FE62AE80B8BDB97BBC /* Cloud.entitlements */,
 				CC80B3CD6C19E12FB9A2F0BF /* Info.plist */,
@@ -162,7 +162,7 @@
                 C0DE00000000000000000001 /* ImportReviewView.swift in Sources */,
                 C0DE00000000000000000003 /* ImportedLibraryView.swift in Sources */,
 				DB1577B7433E0219E93AFEA3 /* AppModel.swift in Sources */,
-				C3773770107DBB85940F25BA /* ArcReader.swift in Sources */,
+				C3773770107DBB85940F25BA /* BrowserReader.swift in Sources */,
 				978B8AE289BFADA7445DAD9E /* AttentionLogApp.swift in Sources */,
 				8479DD8D2D8255FA01C2ACD8 /* JevClassification.swift in Sources */,
 				B93EE64F705AB240D02DD377 /* PersonalEvaluation.swift in Sources */,
@@ -256,7 +256,7 @@
 				CODE_SIGN_ENTITLEMENTS = App/Cloud.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -276,7 +276,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.3.1;
+				MARKETING_VERSION = 0.4.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -328,7 +328,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -348,7 +348,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.3.1;
+				MARKETING_VERSION = 0.4.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -399,7 +399,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -413,7 +413,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.3.1;
+				MARKETING_VERSION = 0.4.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jamatyka.AttentionLog;

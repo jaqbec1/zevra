@@ -1,10 +1,10 @@
 # Zevra
 
-Zevra is a standalone Swift macOS app that records eligible Arc page URLs, titles, and estimated active time. No browser extension or local server is needed for the native app.
+Zevra is a standalone Swift macOS app that records eligible page URLs, titles, and estimated active time from Chromium and WebKit browsers. No browser extension or local server is needed for the native app.
 
 ## Download Zevra for macOS
 
-[Download Zevra 0.3.0 for macOS](https://github.com/jaqbec1/zevra/releases/download/v0.3.0/Zevra-macOS-universal.zip) · [Release notes and checksums](https://github.com/jaqbec1/zevra/releases/tag/v0.3.0)
+[Download Zevra 0.4.0 for macOS](https://github.com/jaqbec1/zevra/releases/download/v0.4.0/Zevra-macOS-universal.zip) · [Release notes and checksums](https://github.com/jaqbec1/zevra/releases/tag/v0.4.0)
 
 Requires macOS 14 or later; supports Apple Silicon and Intel. Unzip and move `Zevra.app` to Applications, open it, grant Accessibility access, and enable capture. Allowed domains are optional. Search saved materials in the app window. Jev suggestions require a separate opt-in and a TypeSafe API key saved in this Mac's Keychain. Version 0.3.0 adds a Library for imported materials and an optional personal evaluation setup: choose a notes folder or local export, optionally filter notes with an Obsidian Base, review the import, state current goals, rate examples, then explicitly enable personal requests. See [the macOS guide](docs/macos-prototype.md#personal-evaluation-030) for the data flow and current limits.
 

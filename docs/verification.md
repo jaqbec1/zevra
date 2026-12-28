@@ -169,3 +169,9 @@ The idea assessment and plan checks were performed in this session using the sup
 - Re-ran `sh macos/check.sh` after the material change and version bump: strict formatting, 43 native tests and the Xcode build passed. The universal Release build for 0.3.1 (5), with CloudKit disabled, also succeeded. These checks did not call an AI provider.
 
 - Review found that rated browsing pages also enter the saved library. Renamed the destination to Saved materials and described both sources; no records were filtered or migrated.
+
+### 2026-12-28 — browser detection and private windows (0.4.0)
+
+- Capture no longer matches Arc by bundle ID. Browsers are detected by engine, and private windows are checked before the URL is read. See [supported browsers](macos-prototype.md#supported-browsers) for the rules and unverified browsers.
+- After rebasing onto 0.3.1, `sh macos/check.sh` passed with 47 native tests, strict formatting and the Xcode build. `bun run check` passed.
+- A test program using the same reader source, not the app itself, recorded normal windows and skipped private ones in Chrome, Safari and Ardia. Arc was detected as Chromium from its official download, but its page reading was not retested.
