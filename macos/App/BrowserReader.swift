@@ -37,8 +37,11 @@ final class BrowserReader {
     else {
       return .unavailable("\(name) window could not be checked")
     }
-    guard !privateTitles.isPrivate(windowTitle, engine: engine, browserName: name),
-      !hasIncognitoLabel(children)
+    guard let labeledIncognito = hasIncognitoLabel(children) else {
+      return .unavailable("\(name) window could not be checked")
+    }
+    guard !labeledIncognito,
+      !privateTitles.isPrivate(windowTitle, engine: engine, browserName: name)
     else {
       return .unavailable("Private window · not recorded")
     }
@@ -76,14 +79,31 @@ final class BrowserReader {
   }
 
   /// Ardia leaves the mode out of the window title and labels its sidebar instead.
-  private func hasIncognitoLabel(_ children: [AXUIElement]) -> Bool {
-    children.contains { child in
-      guard value(child, kAXRoleAttribute) as? String == kAXGroupRole else { return false }
-      let nested = value(child, kAXChildrenAttribute) as? [AXUIElement] ?? []
-      return nested.contains {
-        value($0, kAXRoleAttribute) as? String == kAXGroupRole
-          && value($0, kAXTitleAttribute) as? String == "Incognito"
+  /// Returns nil when a read fails, because the label may be the part that was missed.
+  private func hasIncognitoLabel(_ children: [AXUIElement]) -> Bool? {
+    do {
+      for child in children where try checkedValue(child, kAXRoleAttribute) == kAXGroupRole {
+        let nested: [AXUIElement] = try checkedValue(child, kAXChildrenAttribute) ?? []
+        for element in nested where try checkedValue(element, kAXRoleAttribute) == kAXGroupRole {
+          if try checkedValue(element, kAXTitleAttribute) == "Incognito" { return true }
+        }
       }
+      return false
+    } catch {
+      return nil
+    }
+  }
+
+  private struct ReadFailure: Error {}
+
+  /// Separates an absent attribute (nil) from a timeout or another failed read (throws).
+  private func checkedValue<T>(_ element: AXUIElement, _ attribute: String) throws -> T? {
+    AXUIElementSetMessagingTimeout(element, 0.04)
+    var result: CFTypeRef?
+    switch AXUIElementCopyAttributeValue(element, attribute as CFString, &result) {
+    case .success: return result as? T
+    case .noValue, .attributeUnsupported: return nil
+    default: throw ReadFailure()
     }
   }
 
