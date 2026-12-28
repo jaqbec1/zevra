@@ -50,6 +50,7 @@ final class AppModel: ObservableObject {
   private var personalTasks: [String: Task<Void, Never>] = [:]
   private var personalTaskIDs: [String: UUID] = [:]
   private var tracker: AttentionTracker
+  private let reader = BrowserReader()
   private var polling: Task<Void, Never>?
   private var subscriptions: [NSObjectProtocol] = []
   private var activity = ActivityGate()
@@ -186,7 +187,7 @@ final class AppModel: ObservableObject {
       personalTasks.removeAll()
       personalTaskIDs.removeAll()
     }
-    status = enabled ? "Waiting for an eligible Arc page" : "Capture is paused"
+    status = enabled ? "Waiting for an eligible page" : "Capture is paused"
   }
 
   func setJevEnabled(_ enabled: Bool) {
@@ -616,12 +617,12 @@ final class AppModel: ObservableObject {
       status = "Idle · time is not counted"
       return
     }
-    switch ArcReader().read(policy: policy) {
+    switch reader.read(policy: policy) {
     case .unavailable(let reason):
       tracker.reset()
       status = reason
-    case .page(let page):
-      status = "Observing an eligible Arc page"
+    case .page(let page, let browser):
+      status = "Observing an eligible page in \(browser)"
       if let observation = tracker.sample(
         page, uptime: ProcessInfo.processInfo.systemUptime, date: Date())
       {
