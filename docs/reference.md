@@ -90,7 +90,7 @@ Use a stdio MCP client configuration equivalent to:
   "mcpServers": {
     "attention-log": {
       "command": "/absolute/path/to/bun",
-      "args": ["/absolute/path/to/jev-hister-keeper/src/mcp.ts"],
+      "args": ["/absolute/path/to/zevra/src/mcp.ts"],
       "env": {"ATTENTION_HOME":"/absolute/path/to/attention-data"}
     }
   }

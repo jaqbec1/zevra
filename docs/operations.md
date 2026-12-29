@@ -11,7 +11,7 @@ The user disabled automatic summaries on 2026-09-20. `com.attention-log.digest` 
 Generate today's local summary manually:
 
 ```sh
-cd /Users/qb/Projects/jev-hister-keeper
+cd /Users/qb/Projects/zevra
 bun --env-file=/Users/qb/.local/share/attention-log/typesafe.env src/cli.ts digest
 ```
 
