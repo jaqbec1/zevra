@@ -175,3 +175,9 @@ The idea assessment and plan checks were performed in this session using the sup
 - Capture no longer matches Arc by bundle ID. Browsers are detected by engine, and private windows are checked before the URL is read. See [supported browsers](macos-prototype.md#supported-browsers) for the rules and unverified browsers.
 - After rebasing onto 0.3.1, `sh macos/check.sh` passed with 47 native tests, strict formatting and the Xcode build. `bun run check` passed.
 - A test program using the same reader source, not the app itself, recorded normal windows and skipped private ones in Chrome, Safari and Ardia. Arc was detected as Chromium from its official download, but its page reading was not retested.
+
+### 2026-12-29 - escapes kept in addresses with raw characters
+
+- An address with a raw character such as `[` had its existing escapes encoded again: `?p[]=%26` was stored as `?p%5B%5D=%2526`. Raw characters are now escaped before parsing. The path had the same fault.
+- On 16,696 synthetic addresses the old and new rules accept and refuse the same ones. 127 are stored differently, all with a raw character.
+- `sh macos/check.sh` passed: strict formatting, 48 native tests and the Xcode build. Addresses saved before the fix are not rewritten.
