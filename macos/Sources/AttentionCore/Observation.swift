@@ -47,6 +47,19 @@ public struct CapturePolicy: Sendable {
       != nil
   }
 
+  /// A raw character such as `[` makes `URLComponents(string:)` escape the whole path or query again,
+  /// so that `%26` becomes `%2526`. Escaping only the raw characters first prevents that.
+  /// The host is left alone because it follows other rules. The fragment is dropped.
+  private static func components(of raw: String) -> URLComponents? {
+    guard let scheme = raw.range(of: "://") else { return nil }
+    let afterScheme = raw[scheme.upperBound...]
+    let hostEnd = afterScheme.firstIndex(where: { "/?#".contains($0) }) ?? raw.endIndex
+    let allowed = CharacterSet.urlQueryAllowed.union(CharacterSet(charactersIn: "%"))
+    return raw[hostEnd...].prefix(while: { $0 != "#" })
+      .addingPercentEncoding(withAllowedCharacters: allowed)
+      .flatMap { URLComponents(string: raw[..<hostEnd] + $0) }
+  }
+
   public func acceptedURL(_ raw: String) -> String? {
     guard enabled, raw.count <= 8192 else { return nil }
     var decoded = raw
@@ -58,7 +71,7 @@ public struct CapturePolicy: Sendable {
     }
     let lower = decoded.lowercased()
     guard !excludedKeywords.contains(where: { !$0.isEmpty && lower.contains($0.lowercased()) }),
-      var parts = URLComponents(string: raw),
+      var parts = Self.components(of: raw),
       ["https", "http"].contains(parts.scheme?.lowercased() ?? ""),
       parts.user == nil, parts.password == nil, parts.port == nil,
       let rawHost = parts.host
@@ -81,7 +94,6 @@ public struct CapturePolicy: Sendable {
     else { return nil }
     parts.host = host
     parts.scheme = parts.scheme?.lowercased()
-    parts.fragment = nil
     let items = (parts.queryItems ?? []).filter {
       !$0.name.lowercased().hasPrefix("utm_")
         && !["fbclid", "gclid", "ref"].contains($0.name.lowercased())
