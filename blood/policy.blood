@@ -109,7 +109,9 @@ pub fn Policy.accepted_url(p: Policy, raw: str) -> Option<str> {
         .Some(q) => normalized_query(q)?
         .None => ""
     }
-    .Some("${parts.scheme}://$host${parts.path}$query")
+    // The only raw characters `UrlParts.parse` lets through that a path must escape.
+    let plain_path = std.text.join(std.text.join(parts.path.split("["), "%5B").split("]"), "%5D")
+    .Some("${parts.scheme}://$host$plain_path$query")
 }
 
 /// Undoes nested escaping so that `%2561ccount` cannot hide `account`.

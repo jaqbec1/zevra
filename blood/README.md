@@ -56,7 +56,6 @@ that started before midnight counts in full.
 - Closing the window quits the app.
 - Site rules are added and removed one by one and apply immediately. Swift edits them as text and saves on demand.
 - A host name with percent escapes (`e%78ample.com`) is refused. Swift decodes it.
-- `?p[]=%26` is stored as `?p%5B%5D=%26`. Swift stores `%2526`, which is a different address.
 - If the database cannot be opened, the program prints an error and exits. Swift opens a window that explains it.
 
 ## Evidence
@@ -76,8 +75,8 @@ Checked on 29 December 2026, macOS 27:
   - With Zevra in front no time was added, and returning to Chrome started a new visit.
   - One visit was split in two when another program came to the front for a moment. Swift also ends a visit then.
 - The "copied" mark was seen only in a scratch build that pretends to record.
-- `parity/compare.sh`: 16,560 synthetic addresses, 2,079 accepted by Swift, no unexplained difference.
-  The two differences above account for 54 and 45 addresses.
+- `parity/compare.sh`: 16,688 synthetic addresses, 2,140 accepted by Swift, no unexplained difference.
+  The port refuses 54 of them because of the host name difference above.
 - `parity/engines.sh`: 147 installed apps, 7 of them browsers, same result for each.
 - Normal mode with only `example.com` allowed: the app read the active page of a running browser,
   reported "Page excluded by your rules" and stored nothing.

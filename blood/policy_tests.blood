@@ -46,9 +46,11 @@ test "internationalized hosts are refused like in the Swift app" {
     assert p.accepted_url("https://www.xn--bcher-kva.example/") is .None
 }
 
-test "brackets in a query do not corrupt escapes that are already there" {
+test "brackets do not corrupt escapes that are already there" {
     assert open_policy().accepted_url("https://example.com/?p[]=%26&q=caf%C3%A9")
         == .Some("https://example.com/?p%5B%5D=%26&q=caf%C3%A9")
+    assert open_policy().accepted_url("https://example.com/a[1]/b%2Fc")
+        == .Some("https://example.com/a%5B1%5D/b%2Fc")
 }
 
 test "sensitive names are found behind any separator" {

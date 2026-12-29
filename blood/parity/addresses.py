@@ -10,7 +10,8 @@ hosts = ["example.com", "EXAMPLE.com", "blog.example.org", "gmail.com", "x.gmail
 paths = ["", "/", "/article", "/a/b/", "/login", "/Login", "/%6cogin", "/%256cogin", "/account", "/accounting",
          "/web-mail", "/mail", "/mailing", "/pay/checkout", "/payments/1", "/a%20b", "/a%2Fb", "/caf%C3%A9",
          "/%ff", "/%ZZ", "/%", "/a;b=c", "/a:b", "/authors", "/oauth2", "/oauth", "//double", "/a.b-c", "/%0A",
-         "/settings", "/a,b", "/~u/(x)", "/a'b", "/a+b", "/ban%6B", "/SIGNIN.html", "/a%2Eauth%2Eb"]
+         "/settings", "/a,b", "/~u/(x)", "/a'b", "/a+b", "/ban%6B", "/SIGNIN.html", "/a%2Eauth%2Eb",
+         "/a[1]/b%2Fc", "/[%26]"]
 keys = ["a", "b", "q", "utm_source", "UTM_x", "fbclid", "ref", "Ref", "refer", "gclid", "token", "x_token",
         "api_key", "api-key", "apikey", "apiXkey", "api__key", "zipcode", "sso", "c%20d", "%74oken", "%26", "k%3D",
         "", "a?b", "a?token", "%C3%A9", "z", "A", "author", "p[]", "%5B0%5D", "a+b", "session"]
