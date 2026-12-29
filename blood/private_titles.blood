@@ -1,0 +1,102 @@
+/// Recognizes private windows from their titles, in any interface language.
+/// Port of `PrivateWindowTitles.swift`.
+namespace zevra
+
+priv struct TitleFormat { prefix: str, suffix: str }
+
+pub struct PrivateTitles { priv safari: Vec<TitleFormat> }
+
+priv const SAFARI_KEY: str = "%@, Private Browsing"
+
+pub const SAFARI_RESOURCES: [str; 2] = [
+    "/System/Library/PrivateFrameworks/Safari.framework/Resources",
+    "/System/Cryptexes/App/System/Library/PrivateFrameworks/Safari.framework/Resources",
+]
+
+/// Safari's own translations are read from the system instead of being copied here.
+pub fn PrivateTitles.load(folders: [str]) -> PrivateTitles needs { std.sys.Fs, CF } {
+    let k = Keep {}
+    defer k.release_all()
+    let formats: Set<str> = Set.new()
+    let _ = formats.insert(SAFARI_KEY.clone())
+    for folder in folders {
+        let tables: Vec<Ref> = []
+        for name in entries(folder) {
+            if !name.ends_with(".lproj") { continue }
+            if k.plist_file("$folder/$name/Localizable.strings") is .Some(table) { tables.push(table) }
+        }
+        if k.plist_file("$folder/Localizable.loctable") is .Some(combined) {
+            for table in combined.values() { tables.push(table) }
+        }
+        for table in tables {
+            if table.get(SAFARI_KEY, mut k) is .Some(found) {
+                if found.text() is .Some(format) { let _ = formats.insert(move format) }
+            }
+        }
+    }
+    let safari: Vec<TitleFormat> = []
+    for format in formats.items_view() {
+        if TitleFormat.parse(format) is .Some(parsed) { safari.push(parsed) }
+    }
+    PrivateTitles { safari }
+}
+
+/// Splits a translation at its placeholder: `%@`, or annotated such as `%[tt]@`.
+priv fn TitleFormat.parse(format: str) -> Option<TitleFormat> {
+    let text = without_invisible_marks(format)
+    let from: u64 = 0
+    while (try text.find_from("%", from)).ok() is .Some(at) {
+        let end = at + 1
+        if text[end..].starts_with("[") { end = (try text.find_from("]", end)).ok()? + 1 }
+        if text[end..].starts_with("@") {
+            let prefix = text[..at].clone()
+            let suffix = text[end + 1..].clone()
+            if prefix.is_empty() && suffix.is_empty() { return .None }
+            return .Some(TitleFormat { prefix, suffix })
+        }
+        from = at + 1
+    }
+    .None
+}
+
+pub fn PrivateTitles.is_private(t: PrivateTitles, title: str, engine: Engine, browser: str) -> bool {
+    let text = without_invisible_marks(title)
+    match engine {
+        // "Page - Google Chrome (Incognito)". The word is translated, the brackets are not.
+        // East Asian languages use full-width ones. Profile names follow a dash instead.
+        .Chromium => {
+            let name = " - $browser"
+            let at = last_index_of(text, name) ?? return false
+            let mode = text[at + name.len()..].trim()
+            mode.starts_with("(") || mode.starts_with("（")
+        }
+        .WebKit => t.safari.any { f => text.starts_with(f.prefix) && text.ends_with(f.suffix) }
+    }
+}
+
+priv fn last_index_of(s: str, what: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    let from: u64 = 0
+    while (try s.find_from(what, from)).ok() is .Some(at) {
+        found = .Some(at)
+        from = at + 1
+    }
+    found
+}
+
+/// Removes Unicode format characters, such as the direction marks around Arabic titles.
+priv fn without_invisible_marks(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if !is_format_mark(c) { out.push_char(c) } }
+    out
+}
+
+/// General category Cf in Unicode 16.
+priv fn is_format_mark(c: u32) -> bool {
+    c == 0xAD || (c >= 0x600 && c <= 0x605) || c == 0x61C || c == 0x6DD || c == 0x70F
+        || (c >= 0x890 && c <= 0x891) || c == 0x8E2 || c == 0x180E || (c >= 0x200B && c <= 0x200F)
+        || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x2064) || (c >= 0x2066 && c <= 0x206F)
+        || c == 0xFEFF || (c >= 0xFFF9 && c <= 0xFFFB) || c == 0x110BD || c == 0x110CD
+        || (c >= 0x13430 && c <= 0x1343F) || (c >= 0x1BCA0 && c <= 0x1BCA3)
+        || (c >= 0x1D173 && c <= 0x1D17A) || c == 0xE0001 || (c >= 0xE0020 && c <= 0xE007F)
+}

@@ -1,0 +1,383 @@
+/// Application state and its changes. Port of the capture and browsing parts of `AppModel.swift`.
+namespace zevra
+
+@derive(Copy, Eq, Show)
+pub enum Panel { History, Capture, General }
+
+@derive(Eq, Show)
+pub enum Msg {
+    Tick
+    /// The first frame is on screen, so the entrance can start.
+    Entered
+    Open { panel: Panel }
+    /// Like `Open`, from the arrow keys. The window also moves the focus.
+    Walk { panel: Panel }
+    FocusSearch
+    Search { text: str }
+    ToggleCapture
+    AskForTrust
+    Refresh
+    LoadMore
+    OpenVisit { id: str }
+    CopyVisit { id: str }
+    /// The "copied" mark has been shown long enough.
+    CopyShown
+    /// Excludes the site of a listed visit.
+    NeverRecord { id: str }
+    /// The strike over excluded visits has been drawn.
+    Struck
+    Draft { list: RuleList, text: str }
+    AddRule { list: RuleList }
+    RemoveRule { list: RuleList, domain: str }
+    DismissNotice
+}
+
+@derive(Copy, Eq, Show)
+pub enum RuleList { Never, Only }
+
+/// A message at the bottom of the window. One with `undo` offers to drop that new rule again.
+@derive(Eq, Show)
+pub struct Notice {
+    pub text: str
+    pub undo: Option<str> = .None
+}
+
+/// Time and different pages of the current day, under the current rules.
+@derive(Copy, Eq, Show)
+pub struct Today {
+    pub seconds: f64 = 0.0
+    pub pages: u64 = 0
+}
+
+/// A visit with its last-seen time already written out in the local time zone, and its age when it was read.
+pub struct VisitRowView {
+    pub visit: Observation
+    pub seen: str
+    pub age_days: f64
+}
+
+pub struct App {
+    pub demo: bool = false
+    pub panel: Panel = .History
+    pub visits: Vec<VisitRowView> = []
+    pub has_more: bool = false
+    pub search: str = ""
+    pub status: str = "Capture is paused"
+    pub trusted: bool = false
+    pub storage_failed: bool = false
+    pub notice: Option<Notice> = .None
+    /// Domains being typed. `settings` holds the saved rules.
+    pub never_draft: str = ""
+    pub only_draft: str = ""
+    pub rule_error: Option<(RuleList, str)> = .None
+    pub today: Today = Today {}
+    /// Time is being counted right now.
+    pub observing: bool = false
+    /// Flips with every saved sample, which makes the recording light beat.
+    pub beat: bool = false
+    pub entered: bool = false
+    /// macOS asks for less motion.
+    pub calm: bool = false
+    /// The visit whose link was just copied.
+    pub copied: Option<str> = .None
+    /// A domain already excluded, whose visits stay listed until they are struck out.
+    pub striking: Option<str> = .None
+    day: str = ""
+    pub settings: Settings
+    /// `.None` keeps settings in memory only.
+    settings_path: Option<str> = .None
+    policy: Policy = Policy {}
+    gate: ActivityGate = ActivityGate {}
+    tracker: Tracker
+    reader: Reader
+    limit: u64 = PAGE_SIZE
+}
+
+pub const PAGE_SIZE: u64 = 100
+priv const DAY: f64 = 86_400.0
+
+pub fn App.new(settings: Settings, settings_path: Option<str>, demo: bool, move reader: Reader) -> App {
+    let app = App {
+        demo
+        tracker: Tracker.new(settings.device)
+        settings: settings.clone()
+        settings_path: settings_path.clone()
+        policy: settings.policy()
+        reader
+    }
+    if demo {
+        app.status = "Demo · capture is disabled"
+    } else if settings.capture_enabled {
+        app.status = "Waiting for an eligible page"
+    }
+    app
+}
+
+pub fn App.capturing(a: App) -> bool { a.settings.capture_enabled }
+
+/// Rules without the capture switch, for looking at what is already saved.
+priv fn App.viewing_policy(a: App) -> Policy { Policy { enabled: true, ..a.policy.clone() } }
+
+pub fn App.update(mut a: App, move msg: Msg)
+    needs { Desktop, sql.Db, CF, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    match move msg {
+        .Tick => {
+            a.calm = Desktop.prefers_calm()
+            a.tick(std.sys.Clock.now().to_f64() / 1e9, unix_seconds())
+        }
+        .Entered => a.entered = true
+        .Open { panel } => a.panel = panel
+        .Walk { panel } => a.panel = panel
+        .FocusSearch => a.panel = .History
+        .Search { text } => {
+            a.search = text
+            a.limit = PAGE_SIZE
+            a.refresh()
+        }
+        .ToggleCapture => a.set_capture(!a.capturing())
+        .AskForTrust => if !a.demo { Desktop.ask_for_trust() }
+        .Refresh => a.refresh()
+        .LoadMore => {
+            a.limit += PAGE_SIZE
+            a.refresh()
+        }
+        .OpenVisit { id } => if a.link(id) is .Some(url) {
+            if !Desktop.open_url(url) {
+                a.notify("Could not open this link. Check your default browser or copy the link instead.")
+            }
+        }
+        .CopyVisit { id } => if a.link(id) is .Some(url) {
+            if Desktop.copy_text(url) { a.copied = .Some(id) } else { a.notify("Could not copy this link. Try again.") }
+        }
+        .CopyShown => a.copied = .None
+        .NeverRecord { id } => if a.site(id) is .Some(domain) { a.exclude(domain) }
+        .Struck => a.finish_strike()
+        .Draft { list, text } => {
+            a.rule_error = .None
+            match list { .Never => a.never_draft = text, .Only => a.only_draft = text }
+        }
+        .AddRule { list } => a.add_rule(list)
+        .RemoveRule { list, domain } => a.remove_rule(list, domain)
+        .DismissNotice => a.notice = .None
+    }
+}
+
+priv fn unix_seconds() -> f64 needs { std.sys.Clock } { std.time.wall_ns().to_f64() / 1e9 }
+
+pub fn App.notify(mut a: App, text: str) { a.notice = .Some(Notice { text: text.clone() }) }
+
+/// Takes one sample. `uptime` only grows. `now` is the wall clock in Unix seconds.
+pub fn App.tick(mut a: App, uptime: f64, now: f64)
+    needs { Desktop, sql.Db, CF, std.sys.Clock, std.sys.Random } {
+    // At midnight the summary starts again, even when nothing is recorded.
+    if a.day != local_day(now) { a.refresh() }
+    if a.demo { return }
+    for event in Desktop.events() { a.apply(event) }
+    a.trusted = Desktop.trusted()
+    if !a.capturing() || a.storage_failed { return }
+    if !a.trusted { return a.stop_visit("Accessibility permission needed · capture blocked") }
+    if !a.gate.permits_capture(Desktop.idle_seconds()) { return a.stop_visit("Idle · time is not counted") }
+    match Desktop.read_page(a.policy, mut a.reader) {
+        .Unavailable { reason } => a.stop_visit(reason)
+        .Found { page, browser } => {
+            a.status = "Observing an eligible page in $browser"
+            a.observing = true
+            let sampled = (try a.tracker.sample(page, uptime, now)).ok() ?? .None
+            if sampled is .Some(visit) {
+                if (try save_visit(visit)).is_ok() {
+                    a.beat = !a.beat
+                    // A strike in progress reads the list again when it ends.
+                    if a.striking.is_none() { a.refresh() }
+                } else { a.fail_storage() }
+            }
+        }
+    }
+}
+
+priv fn App.stop_visit(mut a: App, status: str) {
+    a.tracker.reset()
+    a.observing = false
+    a.status = status.clone()
+}
+
+/// Any of these events ends the current visit, even when the same page returns.
+priv fn App.apply(mut a: App, event: DesktopEvent) {
+    match event {
+        .SystemSlept => a.gate.awake = false
+        .SystemWoke => a.gate.awake = true
+        .ScreensSlept => a.gate.screen_awake = false
+        .ScreensWoke => a.gate.screen_awake = true
+        .SessionLeft => a.gate.session_active = false
+        .SessionEntered => a.gate.session_active = true
+        .AppActivated => {}
+    }
+    a.tracker.reset()
+}
+
+priv fn App.fail_storage(mut a: App) {
+    a.storage_failed = true
+    a.stop_visit("Storage error · capture stopped")
+    a.notify("Could not save a visit. Capture is stopped to avoid silently losing data.")
+}
+
+pub fn App.set_capture(mut a: App, enabled: bool) needs { std.sys.Fs } {
+    if a.demo || (enabled && a.storage_failed) { return }
+    a.settings.capture_enabled = enabled
+    a.policy = a.settings.policy()
+    a.stop_visit(if enabled { "Waiting for an eligible page" } else { "Capture is paused" })
+    a.save_settings()
+}
+
+pub fn App.rules(a: App, list: RuleList) -> Vec<str> {
+    domains(match list { .Never => a.settings.excluded, .Only => a.settings.allowed })
+}
+
+/// Adds the typed domains, or explains why it cannot. Nothing is saved unless all of them are valid.
+pub fn App.add_rule(mut a: App, list: RuleList) needs { sql.Db, CF, std.sys.Fs, std.sys.Clock } {
+    let typed = match list { .Never => a.never_draft.clone(), .Only => a.only_draft.clone() }
+    let added = domains(typed)
+    if added.is_empty() || !invalid_domains(typed).is_empty() {
+        a.rule_error = .Some((list, "use a domain such as example.com, without https:// or *."))
+        return
+    }
+    let rules = a.rules(list)
+    let n = rules.len()
+    for domain in added { if !rules.contains(domain) { rules.push(domain.clone()) } }
+    if rules.len() == n {
+        a.rule_error = .Some((list, "this domain is already on the list."))
+        return
+    }
+    match list { .Never => a.never_draft = "", .Only => a.only_draft = "" }
+    a.rule_error = .None
+    a.save_rules(list, rules)
+    a.refresh()
+}
+
+pub fn App.remove_rule(mut a: App, list: RuleList, domain: str) needs { sql.Db, CF, std.sys.Fs, std.sys.Clock } {
+    if a.notice is .Some(notice) && notice.undo == .Some(domain.clone()) { a.notice = .None }
+    a.save_rules(list, a.rules(list).filter { d => d != domain })
+    a.refresh()
+}
+
+/// Takes effect at once. The list is read again after the strike, so the reader sees what leaves it.
+pub fn App.exclude(mut a: App, domain: str) needs { sql.Db, CF, std.sys.Fs, std.sys.Clock } {
+    if a.striking.is_some() { a.finish_strike() }
+    let rules = a.rules(.Never)
+    if !rules.contains(domain) { rules.push(domain.clone()) }
+    a.save_rules(.Never, rules)
+    a.striking = .Some(domain.clone())
+    if a.calm { a.finish_strike() }
+}
+
+priv fn App.finish_strike(mut a: App) needs { sql.Db, CF, std.sys.Clock } {
+    let .Some(domain) = std.mem.take(mut a.striking) else { return }
+    // A failed save has already put its own message there.
+    let free = match a.notice { .Some(notice) => notice.undo.is_some(), .None => true }
+    if free { a.notice = .Some(Notice { text: "$domain is hidden from history. nothing was deleted.", undo: .Some(domain) }) }
+    a.refresh()
+}
+
+priv fn App.save_rules(mut a: App, list: RuleList, rules: Vec<str>) needs { std.sys.Fs } {
+    let text = std.text.join(rules, ", ")
+    match list { .Never => a.settings.excluded = text, .Only => a.settings.allowed = text }
+    a.policy = a.settings.policy()
+    a.tracker.reset()
+    a.save_settings()
+}
+
+priv fn App.save_settings(mut a: App) needs { std.sys.Fs } {
+    let .Some(path) = a.settings_path else { return }
+    if (try a.settings.save(path)).is_err() {
+        a.notify("Could not save settings. They apply until you quit Zevra.")
+    }
+}
+
+pub fn App.refresh(mut a: App) needs { sql.Db, CF, std.sys.Clock } {
+    a.striking = .None
+    // One extra row tells whether there is more to load.
+    let found = (try recent_visits(a.limit + 1, a.search, a.viewing_policy())).ok()
+    a.visits.clear()
+    a.has_more = false
+    let .Some(visits) = found else {
+        a.notify("Could not read saved visits. Try refreshing or reopening the app.")
+        return
+    }
+    a.has_more = visits.len() > a.limit
+    let now = unix_seconds()
+    for visit in move visits {
+        if a.visits.len() == a.limit { break }
+        a.visits.push(VisitRowView {
+            seen: local_time(visit.last_seen_at), age_days: (now - visit.last_seen_at) / DAY, visit: move visit
+        })
+    }
+    a.sum_up_today(now)
+}
+
+/// A visit belongs to the day it was last seen.
+priv fn App.sum_up_today(mut a: App, now: f64) needs { sql.Db, CF, std.sys.Clock } {
+    a.day = local_day(now)
+    a.today = Today {}
+    let pages: std.Set<str> = std.Set.new()
+    // No local day is longer than 25 hours.
+    for visit in (try visits_since(now - 90_000.0, a.viewing_policy())).ok() ?? [] {
+        if local_day(visit.last_seen_at) != a.day { continue }
+        a.today.seconds += visit.active_seconds
+        pages.insert(visit.url.clone())
+    }
+    a.today.pages = pages.len()
+}
+
+priv fn local_time(unix: f64) -> str needs { std.sys.Clock } { local_format(unix, "%d %b %Y, %H:%M") }
+priv fn local_day(unix: f64) -> str needs { std.sys.Clock } { local_format(unix, "%d %b %Y") }
+
+priv fn local_format(unix: f64, format: str) -> str needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: (unix * 1e9).to_i64() }
+    std.time.format_civil((try std.time.local(t)).ok() ?? std.time.utc(t), format)
+}
+
+/// Address of a listed visit, checked again against the current rules.
+priv fn App.link(mut a: App, id: str) -> Option<str> {
+    let rules = a.viewing_policy()
+    for row in a.visits {
+        if row.visit.id == id && rules.accepted_url(row.visit.url).is_some() {
+            return .Some(row.visit.url.clone())
+        }
+    }
+    a.notify("This link is unavailable under your current site rules.")
+    .None
+}
+
+/// The domain that excludes the site of a listed visit. `www.` is dropped to cover the whole site.
+priv fn App.site(a: App, id: str) -> Option<str> {
+    for row in a.visits {
+        if row.visit.id != id { continue }
+        let host = std.text.lower(UrlParts.parse(row.visit.url)?.host)
+        if host.starts_with("www.") && !domains(host[4..]).is_empty() { return .Some(host[4..].clone()) }
+        return .Some(host)
+    }
+    .None
+}
+
+/// Fictional visits from two Macs for `--demo`.
+pub fn save_demo_visits(now: f64) needs { sql.Db } fails { sql.Error } {
+    // The last value is the age in days.
+    let demo: [(str, str, f64, str, f64); 7] = [
+        ("Designing software that stays out of your way", "https://example.com/quiet-software", 420.0, "demo-mac", 0.0),
+        ("A field guide to attention", "https://example.org/attention", 185.0, "second-demo-mac", 0.007),
+        ("Notes on local-first applications", "https://example.net/local-first", 92.0, "demo-mac", 0.014),
+        ("How long is a short break?", "https://blog.example.org/breaks", 310.0, "demo-mac", 1.0),
+        ("A zebra never repeats its stripes", "https://example.com/stripes", 240.0, "demo-mac", 4.0),
+        ("Measuring time without guilt", "https://example.net/time", 365.0, "second-demo-mac", 9.0),
+        ("The quiet case for fewer tabs", "https://example.org/tabs", 150.0, "demo-mac", 32.0),
+    ]
+    for i in 0..demo.len() {
+        let (title, url, seconds, device, age) = demo[i]
+        let seen = now - age * DAY
+        save_visit(Observation {
+            id: "demo-$i", device: device.clone(), url: url.clone(), title: title.clone()
+            started_at: seen - seconds
+            last_seen_at: seen
+            active_seconds: seconds
+        })?
+    }
+}

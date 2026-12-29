@@ -1,0 +1,68 @@
+namespace zevra
+
+priv const WEBKIT: str = "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit"
+
+priv struct FakeApp {
+    schemes: str = "<string>http</string><string>https</string>"
+    file: str = ""
+    library: str = "/usr/lib/libSystem.B.dylib"
+    universal: bool = false
+}
+
+priv fn FakeApp.write(a: FakeApp, app: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
+    std.sys.write_text("$app/Contents/Info.plist", """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>CFBundleExecutable</key><string>Browser</string>
+        <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key>
+        <array>${a.schemes}</array></dict></array></dict></plist>
+        """)?
+    if !a.file.is_empty() {
+        let path = "$app/Contents/Frameworks/${a.file}"
+        std.sys.Fs.make_dir_all((try std.path.parent(path)).ok() ?? app.clone())?
+        std.sys.write_text(path, "")?
+    }
+    let bytes = std.bytes.Bytes.new()
+    if a.universal {
+        bytes.push_u32_be(0xCAFE_BABE)
+        bytes.push_u32_be(1)
+        bytes.push_u64_be(0)
+        bytes.push_u32_be(64)
+        while bytes.len() < 64 { bytes.push_byte(0) }
+    }
+    bytes.push_u32_be(0xCFFA_EDFE)
+    for _i in 0..4u64 { bytes.push_u32_be(0) }
+    bytes.push_u32_le(a.library.len().to_u32())
+    bytes.push_u64_be(0)
+    bytes.push_str(a.library)
+    std.sys.Fs.write("$app/Contents/MacOS/Browser", std.bytes.Bytes.into_vec(move bytes))?
+}
+
+priv fn detected(a: FakeApp) -> Option<Engine> needs { std.sys.Fs, std.sys.Env, CF } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("zevra-engine")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let app = dir.join("Any.app")?
+    a.write(app)?
+    detect_engine(app)
+}
+
+test "detects unknown browsers by engine" {
+    provide { std.sys.Host, CF } {
+        let pak = "Any Name.framework/Versions/1.2.3/Resources/chrome_100_percent.pak"
+        assert detected(FakeApp { file: pak, library: WEBKIT })? == .Some(.Chromium)
+        assert detected(FakeApp { library: WEBKIT })? == .Some(.WebKit)
+        assert detected(FakeApp { library: WEBKIT, universal: true })? == .Some(.WebKit)
+        let safari = "/System/Library/PrivateFrameworks/Safari.framework/Versions/A/Safari"
+        assert detected(FakeApp { library: safari })? == .Some(.WebKit)
+    }
+}
+
+test "ignores apps that are not Chromium or WebKit browsers" {
+    provide { std.sys.Host, CF } {
+        let electron = "Electron Framework.framework/Versions/A/Resources/resources.pak"
+        assert detected(FakeApp { file: electron, library: WEBKIT })? is .None
+        assert detected(FakeApp { schemes: "<string>example</string>", library: WEBKIT })? is .None
+        assert detected(FakeApp {})? is .None
+        assert detect_engine("/nonexistent.app") is .None
+    }
+}

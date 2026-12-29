@@ -1,0 +1,229 @@
+/// The look of the window: colors, type, and the torn and striped shapes. `design/motion.html`
+/// is the interactive reference. Shapes are flat triangles and strokes, without images.
+namespace zevra
+
+priv fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+pub fn paper() -> ui.Color { rgb(0x0c0c09) }
+pub fn panel_ink() -> ui.Color { rgb(0x171514) }
+pub fn white() -> ui.Color { rgb(0xf0eee6) }
+pub fn dim() -> ui.Color { rgb(0xa19d99) }
+pub fn faint() -> ui.Color { rgb(0x8d8884) }
+pub fn rule() -> ui.Color { rgb(0x45413e) }
+/// The green of a healing bruise: the wordmark, time and marks.
+pub fn bruise() -> ui.Color { rgb(0x859c14) }
+/// Links and what was searched for. Also the bar of a visit that is happening now.
+pub fn fresh() -> ui.Color { rgb(FRESH) }
+/// Tape over what is never recorded.
+pub fn bone() -> ui.Color { rgb(0xd8d0c0) }
+/// Only for recording that is happening now. Nothing else is red.
+pub fn live() -> ui.Color { rgb(0xff4258) }
+
+priv const FRESH: u32 = 0xc5e02b
+
+/// Days since a visit and the color of its bar: lime, olive, mustard, then brown.
+/// Every color keeps a contrast of at least 3 to 1 on `paper`.
+priv const AGES: [(f64, u32); 6] = [
+    (0.0, FRESH), (0.5, 0xa7bb10), (1.5, 0x9ea40e), (4.0, 0x938916), (9.0, 0x837120), (30.0, 0x705d2d),
+]
+
+/// The color between the two nearest entries of `AGES`.
+pub fn aged(days: f64) -> u32 {
+    if !(days > 0.0) { return FRESH }
+    for i in 1..AGES.len() {
+        let (from, young) = AGES[i - 1]
+        let (to, old) = AGES[i]
+        if days >= to { continue }
+        let k = (days - from) / (to - from)
+        let out: u32 = 0
+        for shift in [16u32, 8, 0] {
+            let a = ((young >> shift) & 255).to_f64()
+            let b = ((old >> shift) & 255).to_f64()
+            out = out | ((a + (b - a) * k).round().to_u32() << shift)
+        }
+        return out
+    }
+    AGES[AGES.len() - 1].1
+}
+
+/// Registered in `run_window`. The system monospaced face has no bold in this toolkit.
+pub const FACE_TAPE: u8 = ui.FACE_USER
+
+/// The same shape for the same seed, so nothing shimmers between frames.
+priv fn noise(i: u64, seed: u64) -> f32 {
+    let x = (i.to_f32() * 127.1 + seed.to_f32() * 311.7).sin() * 43758.547
+    x - x.floor()
+}
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+/// A strip with uneven top and bottom edges, from the left up to `shown` points.
+priv fn torn(mut c: ui.canvas.Ctx, ink: ui.Color, x: f32, w: f32, h: f32, seed: u64, bite: f32, step: f32, shown: f32) {
+    // One canvas holds 128 triangles, two for each step.
+    let n = std.num.clamp((w / step).round(), 2.0, 60.0).to_u64()
+    c.set_clip(ui.Rect.new(x, 0.0, shown, h))
+    for i in 0..n {
+        let x0 = x + w * i.to_f32() / n.to_f32()
+        let x1 = x + w * (i + 1).to_f32() / n.to_f32()
+        let a = pt(x0, noise(i, seed) * bite)
+        let b = pt(x1, noise(i + 1, seed) * bite)
+        let p = pt(x1, h - noise(i + 1, seed + 9) * bite)
+        let q = pt(x0, h - noise(i, seed + 9) * bite)
+        c.tri_solid(a, b, p, ink, 0)
+        c.tri_solid(a, p, q, ink, 0)
+    }
+    c.clear_clip()
+}
+
+/// Tape `w` by `h` points, unrolled from the left as `shown` goes from 0 to 1.
+pub fn tape_strip(mut v: ui.View<Msg>, color: ui.Color, w: f32, h: f32, seed: u64, shown: f32) {
+    if shown <= 0.0 { return }
+    // Text would show through the seams between triangles, so a solid box fills the middle.
+    let solid = v.style(ui.Style { bg: .Some(color) })
+    v.col("fill", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+        v.rect("solid", ui.Box { w: .Fixed { pt: w * shown }, h: .Fixed { pt: h - 4.0 }, style: solid })
+    }
+    v.canvas_static("edge", ui.Size.new(w, h)) { mut c => torn(mut c, color, 0.0, w, h, seed, 2.0, 9.0, w * shown) }
+}
+
+pub fn tape_font() -> ui.Font { ui.Font.sized(12.5, FACE_TAPE) }
+
+/// A word on tape.
+pub fn tape(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, seed: u64, shown: f32) {
+    let w = (v.measure_text(text, tape_font()) + 16.0).ceil()
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 22.0 } }) { mut v =>
+        tape_strip(mut v, color, w, 22.0, seed, shown)
+        let ink = v.style(ui.Style { font: tape_font(), color: .Some(paper()) })
+        v.row("word", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => v.text("text", text, ink) }
+    }
+}
+
+pub const BAR: f32 = 170.0
+
+/// Zebra stripes up to `filled` points, over a hatched track.
+pub fn bar(mut v: ui.View<Msg>, ink: ui.Color, filled: f32, seed: u64) {
+    v.canvas_static("bar", ui.Size.new(BAR, 16.0)) { mut c =>
+        // Strokes always paint above triangles, so the track starts where the fill ends.
+        let track = ui.canvas.StrokeStyle { width: 1.4, ink: rgb(0x393532) }
+        c.set_clip(ui.Rect.new(filled, 0.0, BAR - filled, 16.0))
+        for i in 0..37 {
+            let x = i.to_f32() * 5.0 - 15.0
+            c.line(pt(x, 16.0), pt(x + 16.0, 0.0), track)
+        }
+        c.set_clip(ui.Rect.new(0.0, 0.0, filled, 16.0))
+        for i in 0..19 {
+            let x = i.to_f32() * 9.5 - 9.5
+            let top = noise(i, seed) * 2.0
+            let low = 16.0 - noise(i, seed + 5) * 2.0
+            c.tri_solid(pt(x + 6.0, top), pt(x + 13.0, top), pt(x, low), ink, 0)
+            c.tri_solid(pt(x + 13.0, top), pt(x + 7.0, low), pt(x, low), ink, 0)
+        }
+        c.clear_clip()
+    }
+}
+
+/// Thin lines under the tabs and the torn mark under the open one.
+pub fn tab_marks(mut v: ui.View<Msg>, width: f32, tabs: [(f32, f32)], x: f32, w: f32) {
+    v.canvas_static("marks", ui.Size.new(width, 6.0)) { mut c =>
+        let thin = ui.canvas.StrokeStyle { width: 1.0, ink: rule() }
+        for (from, wide) in tabs {
+            // Strokes paint above the mark, so they leave room for it.
+            if from + wide <= x || from >= x + w { c.line(pt(from, 3.5), pt(from + wide, 3.5), thin) }
+        }
+        torn(mut c, bruise(), x, w, 5.0, 5, 1.8, 8.0, w)
+    }
+}
+
+/// The recording light. `beat` runs from 0 to 1 after every saved sample.
+pub fn light(mut v: ui.View<Msg>, on: bool, beat: f32) {
+    v.canvas_static("light", ui.Size.new(20.0, 20.0)) { mut c =>
+        let center = pt(10.0, 10.0)
+        if on {
+            c.line(center, pt(10.01, 10.0), ui.canvas.StrokeStyle { width: 8.0, ink: live(), caps: ui.CAP_ROUND })
+            if beat < 1.0 {
+                c.set_alpha(0.9 * (1.0 - beat))
+                c.arc(center, 4.0 + 5.0 * beat, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.5, ink: live() })
+            }
+        } else {
+            c.arc(center, 4.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.3, ink: dim() })
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Quad { x: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32) }
+
+priv fn Quad.corner(q: Quad, p: (f32, f32)) -> ui.canvas.Pt { pt(q.x + p.0, 1.0 + p.1) }
+
+/// ZEVRA in quads: each letter's offset, then four corners.
+priv const LETTERS: [Quad; 25] = [
+    Quad { x: 0.0, a: (0.0, 0.0), b: (34.0, 0.0), c: (34.0, 11.0), d: (0.0, 11.0) },
+    Quad { x: 0.0, a: (19.0, 10.0), b: (34.0, 10.0), c: (15.0, 34.0), d: (0.0, 34.0) },
+    Quad { x: 0.0, a: (0.0, 33.0), b: (34.0, 33.0), c: (34.0, 44.0), d: (0.0, 44.0) },
+    Quad { x: 40.0, a: (0.0, 0.0), b: (12.0, 0.0), c: (12.0, 44.0), d: (0.0, 44.0) },
+    Quad { x: 40.0, a: (11.0, 0.0), b: (28.0, 0.0), c: (28.0, 10.0), d: (11.0, 10.0) },
+    Quad { x: 40.0, a: (11.0, 17.0), b: (25.0, 17.0), c: (25.0, 27.0), d: (11.0, 27.0) },
+    Quad { x: 40.0, a: (11.0, 34.0), b: (28.0, 34.0), c: (28.0, 44.0), d: (11.0, 44.0) },
+    Quad { x: 72.0, a: (0.0, 0.0), b: (12.0, 0.0), c: (19.0, 32.0), d: (11.0, 44.0) },
+    Quad { x: 72.0, a: (36.0, 0.0), b: (24.0, 0.0), c: (17.0, 32.0), d: (25.0, 44.0) },
+    Quad { x: 72.0, a: (18.0, 26.0), b: (25.0, 44.0), c: (18.0, 44.0), d: (11.0, 44.0) },
+    Quad { x: 113.0, a: (0.0, 0.0), b: (12.0, 0.0), c: (12.0, 44.0), d: (0.0, 44.0) },
+    Quad { x: 113.0, a: (11.0, 0.0), b: (24.0, 0.0), c: (18.0, 10.0), d: (11.0, 10.0) },
+    Quad { x: 113.0, a: (23.0, 0.0), b: (32.0, 7.0), c: (20.0, 13.0), d: (17.0, 10.0) },
+    Quad { x: 113.0, a: (32.0, 6.0), b: (32.0, 21.0), c: (20.0, 17.0), d: (20.0, 12.0) },
+    Quad { x: 113.0, a: (32.0, 20.0), b: (25.0, 27.0), c: (17.0, 19.0), d: (20.0, 16.0) },
+    Quad { x: 113.0, a: (18.0, 19.0), b: (26.0, 27.0), c: (14.0, 29.0), d: (11.0, 29.0) },
+    Quad { x: 113.0, a: (11.0, 19.0), b: (19.0, 19.0), c: (14.0, 29.0), d: (11.0, 29.0) },
+    Quad { x: 113.0, a: (13.0, 27.0), b: (25.0, 26.0), c: (33.0, 44.0), d: (20.0, 44.0) },
+    Quad { x: 147.0, a: (11.0, 0.0), b: (19.0, 0.0), c: (18.5, 12.0), d: (8.0, 13.0) },
+    Quad { x: 147.0, a: (8.5, 11.0), b: (18.5, 11.0), c: (15.0, 28.0), d: (4.0, 28.0) },
+    Quad { x: 147.0, a: (4.5, 26.0), b: (15.5, 26.0), c: (12.0, 44.0), d: (0.0, 44.0) },
+    Quad { x: 147.0, a: (25.0, 0.0), b: (17.0, 0.0), c: (17.5, 12.0), d: (28.0, 13.0) },
+    Quad { x: 147.0, a: (27.5, 11.0), b: (17.5, 11.0), c: (21.0, 28.0), d: (32.0, 28.0) },
+    Quad { x: 147.0, a: (31.5, 26.0), b: (20.5, 26.0), c: (24.0, 44.0), d: (36.0, 44.0) },
+    Quad { x: 147.0, a: (13.0, 26.0), b: (23.0, 26.0), c: (24.0, 35.0), d: (12.0, 35.0) },
+]
+
+/// Wedges cut into the letters: x, whether from the bottom, slant, length.
+priv const CUTS: [(f32, bool, f32, f32); 11] = [
+    (20.0, false, 1.0, 30.0), (27.0, false, 1.0, 21.0), (8.0, true, -1.0, 24.0),
+    (54.0, false, 1.0, 26.0), (47.0, true, -1.0, 20.0), (82.0, true, -1.0, 22.0),
+    (104.0, false, 1.0, 24.0), (126.0, true, -1.0, 20.0), (139.0, false, 1.0, 27.0),
+    (158.0, true, -1.0, 17.0), (172.0, false, 1.0, 30.0),
+]
+
+/// The wordmark. `cut` from 0 to 1 slashes the stripes in, one after another.
+pub fn wordmark(mut v: ui.View<Msg>, cut: f32) {
+    let size = ui.Size.new(184.0, 46.0)
+    v.stack("wordmark", ui.Box { w: .Fixed { pt: 184.0 }, h: .Fixed { pt: 46.0 } }) { mut v =>
+        v.describe_image("Zevra")
+        v.canvas_static("letters", size) { mut c =>
+            // The second pass closes the hairline between the two halves of a quad.
+            for _ in 0..2 {
+                for q in LETTERS {
+                    let from = q.corner(q.a)
+                    c.tri_solid(from, q.corner(q.b), q.corner(q.c), bruise(), 0)
+                    c.tri_solid(from, q.corner(q.c), q.corner(q.d), bruise(), 0)
+                }
+            }
+        }
+        v.canvas_static("cuts", size) { mut c =>
+            for i in 0..CUTS.len() {
+                let (x, bottom, slant, long) = CUTS[i]
+                let k = std.num.clamp(cut * 1.7 - i.to_f32() * 0.07, 0.0, 1.0)
+                if k <= 0.0 { continue }
+                let edge: f32 = if bottom { 47.0 } else { -1.0 }
+                let down: f32 = if bottom { -1.0 } else { 1.0 }
+                let l = long * k
+                c.tri_solid(pt(x - 3.0, edge), pt(x + 3.0, edge), pt(x - slant * l * 0.55, edge + down * l), paper(), 0)
+            }
+            // Small bites along both edges make the letters look cut by hand.
+            for i in 0..36 {
+                let x = i.to_f32() * 5.2 + noise(i, 3) * 3.0
+                let edge: f32 = if i % 2 == 0 { 0.0 } else { 46.0 }
+                let deep = 1.4 + noise(i, 8) * 1.4
+                c.tri_solid(pt(x, edge), pt(x + 5.0, edge), pt(x + 2.0, if i % 2 == 0 { deep } else { 46.0 - deep }), paper(), 0)
+            }
+        }
+    }
+}

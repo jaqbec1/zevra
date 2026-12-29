@@ -1,0 +1,107 @@
+/// Zevra for macOS in Blood. Start with `--demo` for fictional data without capture.
+namespace zevra
+
+priv const DATA_FOLDER: str = "Library/Application Support/com.jamatyka.ZevraBlood"
+priv const SAMPLE_EVERY_MS: i64 = 2000
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, MacFrameworks, ui.WindowHost, Desktop.Live } {
+        if std.os.args().contains("--demo") { run_demo() } else { run_saved() }
+    }
+}
+
+priv fn run_demo() -> u8
+    needs { Desktop, CF, ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let app = App.new(Settings { device: "demo-mac" }, .None, true, Reader { titles: PrivateTitles.load([]) })
+    try {
+        provide { sql.sqlite.Memory } {
+            create_tables()?
+            save_demo_visits(unix_seconds())?
+            run_window(move app)
+        }
+    } catch { _ => 1 }
+}
+
+priv fn run_saved() -> u8
+    needs { Desktop, CF, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let folder = data_folder() ?? {
+        std.sys.Stdio.eprintln("zevra: HOME is not set")
+        return 1
+    }
+    let path = "$folder/settings.json"
+    let failure: Option<str> = .None
+    let settings = try {
+        if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 0x1C0)? }
+        Settings.load(path)?
+    } catch {
+        _ => {
+            failure = .Some("Saved settings could not be read, so capture is off. The file has not been changed.")
+            Settings { device: "unknown" }
+        }
+    }
+    let unreadable = failure.is_some()
+    let app = App.new(settings, if unreadable { .None } else { .Some(path) }, false, Reader.new())
+    if failure is .Some(text) { app.notify(text) }
+    // Without readable settings there is no device name to save visits under.
+    app.storage_failed = unreadable
+
+    let opened = false
+    let code = try {
+        provide { sql.sqlite.Open("$folder/visits.sqlite", .{}) } {
+            create_tables()?
+            opened = true
+            run_window(move app)
+        }
+    } catch { _ => 1 }
+    if opened { return code }
+    std.sys.Stdio.eprintln("zevra: the local database could not be opened. Existing data has not been replaced.")
+    1
+}
+
+/// `ZEVRA_BLOOD_HOME` replaces the default folder, for trials with synthetic data.
+priv fn data_folder() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("ZEVRA_BLOOD_HOME") is .Some(folder) { return .Some(folder) }
+    let home = std.sys.Env.var("HOME")?
+    .Some("$home/$DATA_FOLDER")
+}
+
+priv fn run_window(move app: App) -> u8
+    needs { Desktop, sql.Db, CF, ui.WindowHost, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let a = move app
+    a.refresh()
+    a.trusted = Desktop.trusted()
+    a.calm = Desktop.prefers_calm()
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.font(FACE_TAPE, "Menlo", 3)
+    let opened = false
+    while r.next(
+        mut a,
+        { a, mut sh =>
+            sh.window_with(ui.app.MAIN, "Zevra", ui.app.WindowSpec {
+                kind: .Standard {
+                    initial_size: ui.Size { w: 900.0, h: 760.0 }
+                    min: .Some(ui.Size { w: 680.0, h: 520.0 })
+                }
+                motion: if a.calm { .Reduced } else { .Full }
+            })
+            sh.every("sample", std.time.millis(SAMPLE_EVERY_MS), .Tick)
+            if !a.entered { sh.every("enter", std.time.millis(120), .Entered) }
+            if a.striking.is_some() { sh.every("strike", std.time.millis(650), .Struck) }
+            if a.copied is .Some(id) { sh.every("copied-$id", std.time.millis(1100), .CopyShown) }
+            if a.notice is .Some(notice) && notice.undo is .Some(domain) {
+                sh.every("undo-$domain", std.time.millis(6000), .DismissNotice)
+            }
+        },
+        { _w, a, mut v => draw(a, mut v) },
+        { mut a, move msg, mut cmds =>
+            if msg is .FocusSearch { cmds.focus(search_id()) }
+            if msg is .Walk { panel } { cmds.focus(tab_id(panel)) }
+            a.update(move msg)
+        },
+    ) {
+        if !opened && !r.is_open(ui.app.MAIN) { return 2 }
+        opened = true
+    }
+    0
+}

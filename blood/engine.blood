@@ -1,0 +1,87 @@
+/// Recognizes browsers from their app bundle. Port of `BrowserEngine.swift`.
+namespace zevra
+
+@derive(Copy, Eq, Show)
+pub enum Engine { Chromium, WebKit }
+
+/// The app must offer to open web links and ship Chromium or link WebKit.
+/// Electron apps are excluded: they show their own interface, not browsed pages.
+pub fn detect_engine(bundle: str) -> Option<Engine> needs { std.sys.Fs, CF } {
+    let k = Keep {}
+    defer k.release_all()
+    let info = k.plist_file("$bundle/Contents/Info.plist")?
+    if !opens_web_links(info, mut k) { return .None }
+
+    let folder = "$bundle/Contents/Frameworks"
+    let frameworks = entries(folder).filter { name => name.ends_with(".framework") }
+    if frameworks.contains("Electron Framework.framework") { return .None }
+    for name in frameworks { if has_chromium_resources("$folder/$name") { return .Some(.Chromium) } }
+
+    let executable = info.get("CFBundleExecutable", mut k)?.text()?
+    if links_webkit("$bundle/Contents/MacOS/$executable") ?? false { .Some(.WebKit) } else { .None }
+}
+
+priv fn opens_web_links(info: Ref, mut k: Keep) -> bool needs { CF } {
+    let http = false
+    let https = false
+    for kind in array_of(info.get("CFBundleURLTypes", mut k)) {
+        for scheme in array_of(kind.get("CFBundleURLSchemes", mut k)) {
+            let name = std.text.lower(scheme.text() ?? "")
+            if name == "http" { http = true }
+            if name == "https" { https = true }
+        }
+    }
+    http && https
+}
+
+priv fn array_of(r: Option<Ref>) -> Vec<Ref> needs { CF } {
+    if r is .Some(found) { found.items() ?? [] } else { [] }
+}
+
+priv fn entries(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let listed = (try std.sys.Fs.list(dir)).ok() ?? []
+    [entry.name.clone() for entry in listed]
+}
+
+priv fn has_chromium_resources(framework: str) -> bool needs { std.sys.Fs } {
+    let roots: Vec<str> = [framework.clone()]
+    for version in entries("$framework/Versions") { roots.push("$framework/Versions/$version") }
+    for root in roots {
+        for name in entries("$root/Resources") { if name.ends_with(".pak") { return true } }
+    }
+    false
+}
+
+priv const MAX_LOAD_COMMANDS: u64 = 1_048_576
+
+/// Reads only the Mach-O load commands of the first architecture.
+priv fn links_webkit(executable: str) -> Option<bool> needs { std.sys.Fs } {
+    let fd = (try std.sys.Fs.open(executable, .Read)).ok()?
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    // Universal headers are big-endian. The first slice offset follows two CPU fields.
+    let start: u64 = match big_endian(read_exact(fd, 0, 4)?) {
+        0xCAFE_BABE => big_endian(read_exact(fd, 16, 4)?)
+        0xCAFE_BABF => big_endian(read_exact(fd, 16, 8)?)
+        _ => 0
+    }
+    let header = read_exact(fd, start, 32)?
+    if big_endian(header[..4]) != 0xCFFA_EDFE { return .None }
+    let size = header[20].to_u64() | header[21].to_u64() << 8 | header[22].to_u64() << 16
+        | header[23].to_u64() << 24
+    if size > MAX_LOAD_COMMANDS { return .None }
+    let commands = std.text.from_utf8_lossy(read_exact(fd, start + 32, size)?)
+    // Safari reaches WebKit through its own Safari.framework.
+    .Some(commands.contains("/WebKit.framework/") || commands.contains("/Safari.framework/"))
+}
+
+priv fn read_exact(fd: std.os.Fd, at: u64, len: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let into = std.bytes.Bytes.new()
+    let n = (try std.sys.Fs.read_at(fd, at, len, mut into)).ok()?
+    if n == len { .Some(std.bytes.Bytes.into_vec(move into)) } else { .None }
+}
+
+priv fn big_endian(bytes: [u8]) -> u64 {
+    let out: u64 = 0
+    for b in bytes { out = out << 8 | b.to_u64() }
+    out
+}
