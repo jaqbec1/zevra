@@ -1,0 +1,39 @@
+namespace zevra
+
+test "tracker excludes switches, idle time and sleep" {
+    provide { std.sys.Host } {
+        let t = Tracker.new("test-device")
+        let page = Page { url: "https://example.com/a", title: "Synthetic article" }
+        assert t.sample(page, 10.0, 0.0)? is .None
+        let .Some(first) = t.sample(page, 12.0, 2.0)? else { assert false; return }
+        assert first.active_seconds == 2.0
+        t.reset()
+        assert t.sample(page, 16.0, 6.0)? is .None
+        let .Some(resumed) = t.sample(page, 18.0, 8.0)? else { assert false; return }
+        assert resumed.active_seconds == 2.0
+        assert resumed.id != first.id
+        assert t.sample(page, 100.0, 90.0)? is .None
+        let .Some(woken) = t.sample(page, 102.0, 92.0)? else { assert false; return }
+        assert woken.active_seconds == 2.0
+        t.reset()
+        assert t.sample(page, 104.0, 94.0)? is .None
+        let other = Page { url: "https://example.com/b", title: "Another article" }
+        assert t.sample(other, 106.0, 96.0)? is .None
+    }
+}
+
+test "a waking display does not reactivate another user's session" {
+    let g = ActivityGate {}
+    assert g.permits_capture(0.0)
+    assert !g.permits_capture(60.0)
+    assert !g.permits_capture(std.f64.INFINITY)
+    assert !g.permits_capture(std.f64.NAN)
+    assert !g.permits_capture(-1.0)
+    g.session_active = false
+    g.screen_awake = false
+    g.screen_awake = true
+    assert !g.permits_capture(0.0)
+    g.session_active = true
+    g.awake = false
+    assert !g.permits_capture(0.0)
+}

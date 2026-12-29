@@ -1,0 +1,75 @@
+/// Active-time accounting. Port of `ActivityGate` and `AttentionTracker` in `Observation.swift`.
+namespace zevra
+
+@derive(Eq, Show)
+pub struct Page {
+    pub url: str
+    pub title: str
+}
+
+@derive(Copy)
+pub struct ActivityGate {
+    pub session_active: bool = true
+    pub awake: bool = true
+    pub screen_awake: bool = true
+}
+
+pub fn ActivityGate.permits_capture(g: ActivityGate, idle_seconds: f64) -> bool {
+    // A NaN fails both comparisons.
+    g.session_active && g.awake && g.screen_awake && idle_seconds >= 0.0 && idle_seconds < 60.0
+}
+
+/// One visit. Times are Unix seconds.
+@derive(Eq, Show)
+pub struct Observation {
+    pub id: str
+    pub device: str
+    pub url: str
+    pub title: str
+    pub started_at: f64
+    pub last_seen_at: f64
+    pub active_seconds: f64
+}
+
+/// Credits only the time between two samples of the same address, at most `MAX_GAP` apart.
+/// Longer gaps mean sleep or a suspended process.
+pub struct Tracker {
+    device: str
+    current: Option<Observation> = .None
+    previous_uptime: f64 = 0.0
+}
+
+priv const MAX_GAP: f64 = 5.0
+
+pub fn Tracker.new(device: str) -> Tracker { Tracker { device: device.clone() } }
+
+pub fn Tracker.reset(mut t: Tracker) { t.current = .None }
+
+/// Returns the updated visit when this sample added time to it.
+pub fn Tracker.sample(mut t: Tracker, page: Page, uptime: f64, now: f64) -> Option<Observation>
+    needs { std.sys.Random } fails { std.os.Errno } {
+    let elapsed = uptime - t.previous_uptime
+    t.previous_uptime = uptime
+    if std.mem.take(mut t.current) is .Some(seen) {
+        if seen.url == page.url && elapsed > 0.0 && elapsed <= MAX_GAP {
+            let next = Observation {
+                title: page.title.clone()
+                last_seen_at: now
+                active_seconds: seen.active_seconds + elapsed
+                ..seen
+            }
+            t.current = .Some(next.clone())
+            return .Some(next)
+        }
+    }
+    t.current = .Some(Observation {
+        id: std.Uuid.v4()?.text()
+        device: t.device.clone()
+        url: page.url.clone()
+        title: page.title.clone()
+        started_at: now
+        last_seen_at: now
+        active_seconds: 0.0
+    })
+    .None
+}

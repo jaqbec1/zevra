@@ -1,0 +1,71 @@
+namespace zevra
+
+priv fn open_policy() -> Policy { Policy { enabled: true } }
+
+test "policy defaults to no collection" {
+    assert Policy {}.accepted_url("https://example.com/article") is .None
+    assert Policy { allowed: ["example.com"] }.accepted_url("https://example.com/article") is .None
+}
+
+test "exclusions run before normalization" {
+    let p = Policy { enabled: true, allowed: ["example.com", "gmail.com", "127.0.0.1"] }
+    assert p.accepted_url("https://EXAMPLE.com/a?utm_source=x&b=2&a=1#section")
+        == .Some("https://example.com/a?a=1&b=2")
+    let refused = [
+        "https://elsewhere.com", "https://notexample.com", "https://gmail.com/",
+        "http://127.0.0.1/", "https://user:pass@example.com", "file:///tmp/a",
+        "https://example.com:8443/", "https://example.com?access_token=x",
+        "https://example.com#token=x", "https://example.com/%2561ccount",
+        "https://example.com/%6cogin", "https://example.com/settings",
+        "https://example.com/?%74oken=x", "https://example.com/%ZZ",
+    ]
+    for url in refused { assert p.accepted_url(url) == .None }
+}
+
+test "an empty allowed list uses exclusions and an explicit list restricts capture" {
+    let p = Policy { enabled: true, excluded: ["private.example.com"] }
+    assert p.accepted_url("https://example.com/article").is_some()
+    assert p.accepted_url("https://another.org/article").is_some()
+    let refused = [
+        "https://private.example.com/a", "https://nested.private.example.com/a",
+        "https://gmail.com/", "http://127.0.0.1/", "https://example.com/account",
+        "https://example.com/?token=secret",
+    ]
+    for url in refused { assert p.accepted_url(url) == .None }
+    let restricted = Policy {
+        enabled: true, allowed: ["example.com"], excluded: ["private.example.com"]
+    }
+    assert restricted.accepted_url("https://blog.example.com/a").is_some()
+    assert restricted.accepted_url("https://another.org/a").is_none()
+    assert restricted.accepted_url("https://private.example.com/a").is_none()
+}
+
+test "internationalized hosts are refused like in the Swift app" {
+    let p = open_policy()
+    assert p.accepted_url("https://xn--bcher-kva.example/") is .None
+    assert p.accepted_url("https://www.xn--bcher-kva.example/") is .None
+}
+
+test "brackets in a query do not corrupt escapes that are already there" {
+    assert open_policy().accepted_url("https://example.com/?p[]=%26&q=caf%C3%A9")
+        == .Some("https://example.com/?p%5B%5D=%26&q=caf%C3%A9")
+}
+
+test "sensitive names are found behind any separator" {
+    let p = open_policy()
+    for url in [
+        "https://example.com/?api_key=1", "https://example.com/?my-api-key=1",
+        "https://example.com/?a=1&apikey=2", "https://example.com/?a?token=2",
+        "https://example.com/pay/checkout", "https://auth.example.com/", "https://example.com/web-mail",
+    ] { assert p.accepted_url(url) == .None }
+    assert p.accepted_url("https://example.com/?q=token").is_some()
+    assert p.accepted_url("https://example.com/authors").is_some()
+}
+
+test "domain lists accept commas and whitespace and report invalid entries" {
+    assert domains("EXAMPLE.com, wikipedia.org,\n blog.example.net")
+        == ["example.com", "wikipedia.org", "blog.example.net"]
+    assert invalid_domains("example.com, https://example.org, *.example.net")
+        == ["https://example.org", "*.example.net"]
+    assert invalid_domains(" , \n").is_empty()
+}

@@ -1,0 +1,177 @@
+/// Decides which pages may be recorded. Port of `CapturePolicy` in `Observation.swift`.
+/// Anything it cannot parse is refused.
+namespace zevra
+
+pub struct Policy {
+    pub enabled: bool = false
+    pub allowed: Vec<str> = []
+    pub excluded: Vec<str> = []
+    pub keywords: Vec<str> = ["settings", "login", "account"]
+}
+
+priv const BLOCKED: [str; 30] = [
+    "localhost", "local", "internal", "lan", "home.arpa", "mail.google.com", "gmail.com",
+    "dash.cloudflare.com", "outlook.com", "outlook.office.com", "office.com", "live.com",
+    "proton.me", "protonmail.com", "1password.com", "bitwarden.com", "lastpass.com",
+    "paypal.com", "stripe.com", "revolut.com", "wise.com", "ing.pl", "mbank.pl",
+    "ipko.pl", "pekao24.pl", "santander.pl", "aliorbank.pl", "wakacje.pl", "atlassian.net",
+    "figma.com",
+]
+
+priv const SENSITIVE_ROUTES: [str; 12] = [
+    "login", "signin", "oauth", "auth", "bank", "banking", "checkout", "payment", "payments",
+    "jira", "mail", "webmail",
+]
+
+priv const SENSITIVE_PARAMS: [str; 11] = [
+    "token", "secret", "password", "passwd", "session", "auth", "apikey", "signature",
+    "credential", "sso", "code",
+]
+
+priv const MAX_URL_CHARS: u64 = 8192
+
+/// Valid domain names from a list separated by commas or whitespace.
+pub fn domains(text: str) -> Vec<str> { domain_entries(text).filter { d => is_domain(d) } }
+
+/// Entries of the same list that are not domain names.
+pub fn invalid_domains(text: str) -> Vec<str> { domain_entries(text).filter { d => !is_domain(d) } }
+
+priv fn domain_entries(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.replace(",", " ").replace("\n", " ").replace("\r", " ").replace("\t", " ").split(" ") {
+        let entry = trim_dots(std.text.lower(part))
+        if !entry.is_empty() { out.push(entry) }
+    }
+    out
+}
+
+priv fn trim_dots(s: str) -> str {
+    let from: u64 = 0
+    let to = s.len()
+    while from < to && s.byte(from) == '.' { from += 1 }
+    while to > from && s.byte(to - 1) == '.' { to -= 1 }
+    s[from..to].clone()
+}
+
+priv fn is_domain(s: str) -> bool {
+    let labels = s.split(".")
+    if labels.len() < 2 { return false }
+    for label in labels {
+        if label.is_empty() || label.starts_with("-") || label.ends_with("-") { return false }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            if !(is_lower(c) || is_digit(c) || c == '-') { return false }
+        }
+    }
+    let top = labels[labels.len() - 1]
+    if top.len() < 2 || top.len() > 63 { return false }
+    for i in 0..top.len() { if !is_lower(top.byte(i)) { return false } }
+    true
+}
+
+/// The Swift app also refuses internationalized names, because it compares their decoded form.
+priv fn has_encoded_label(host: str) -> bool { host.starts_with("xn--") || host.contains(".xn--") }
+
+priv fn is_lower(c: u8) -> bool { c >= 'a' && c <= 'z' }
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// A rule covers its domain and every subdomain.
+priv fn domain_matches(host: str, rule: str) -> bool {
+    let domain = trim_dots(std.text.lower(rule.trim()))
+    !domain.is_empty() && (host == domain || host.ends_with(".$domain"))
+}
+
+/// The normalized address to record, or `.None` when the page must not be recorded.
+pub fn Policy.accepted_url(p: Policy, raw: str) -> Option<str> {
+    if !p.enabled || std.text.grapheme_count(raw) > MAX_URL_CHARS { return .None }
+    let decoded = fully_decoded(raw)?
+    let lower = std.text.lower(decoded)
+    for word in p.keywords {
+        if !word.is_empty() && lower.contains(std.text.lower(word)) { return .None }
+    }
+    if has_sensitive_param(lower) { return .None }
+
+    let parts = UrlParts.parse(raw)?
+    let host = trim_dots(std.text.lower(parts.host))
+    // IP literals are never recorded, even public ones.
+    if !is_domain(host) || has_encoded_label(host) { return .None }
+    for rule in BLOCKED { if domain_matches(host, rule) { return .None } }
+    for rule in p.excluded { if domain_matches(host, rule) { return .None } }
+    if !p.allowed.is_empty() {
+        let allowed = false
+        for rule in p.allowed { if domain_matches(host, rule) { allowed = true } }
+        if !allowed { return .None }
+    }
+    let path = percent_decoded(parts.path)?
+    if has_sensitive_route("$host$path") { return .None }
+
+    let query = match parts.query {
+        .Some(q) => normalized_query(q)?
+        .None => ""
+    }
+    .Some("${parts.scheme}://$host${parts.path}$query")
+}
+
+/// Undoes nested escaping so that `%2561ccount` cannot hide `account`.
+priv fn fully_decoded(raw: str) -> Option<str> {
+    let text = raw.clone()
+    for i in 0..8u64 {
+        let next = percent_decoded(text)?
+        if next == text { return .Some(text) }
+        if i == 7 { return .None }
+        text = next
+    }
+    .Some(text)
+}
+
+priv fn percent_decoded(s: str) -> Option<str> {
+    let out = ""
+    try { std.url.decode_segment(s, mut out)? } catch { std.Malformed { .. } => return .None }
+    .Some(out)
+}
+
+/// True when a word of the host or path is on the sensitive list. Words end at `.`, `/` or `-`.
+priv fn has_sensitive_route(text: str) -> bool {
+    for word in fold_case(text).replace("/", ".").replace("-", ".").replace("\n", ".").split(".") {
+        for route in SENSITIVE_ROUTES { if word == route { return true } }
+    }
+    false
+}
+
+priv fn fold_case(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_char(std.text.fold_char(c)) }
+    out
+}
+
+/// True when a parameter name in the query or fragment contains a sensitive word.
+priv fn has_sensitive_param(lower: str) -> bool {
+    let name_from: Option<u64> = .None
+    for i in 0..lower.len() {
+        match lower.byte(i) {
+            '&' | '#' => name_from = .Some(i + 1)
+            '?' => if name_from.is_none() { name_from = .Some(i + 1) }
+            '=' => {
+                if name_from is .Some(from) && is_sensitive_name(lower[from..i]) { return true }
+                name_from = .None
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+priv fn is_sensitive_name(name: str) -> bool {
+    for word in SENSITIVE_PARAMS { if name.contains(word) { return true } }
+    // "api key" with any single separator, such as `api_key` or `api-key`.
+    let from: u64 = 0
+    while (try name.find_from("api", from)).ok() is .Some(at) {
+        let rest = name[at + 3..]
+        if !rest.is_empty() {
+            let after = std.text.next_grapheme(rest, 0)
+            if rest[after..].starts_with("key") { return true }
+        }
+        from = at + 3
+    }
+    false
+}

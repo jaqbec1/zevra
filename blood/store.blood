@@ -1,0 +1,86 @@
+/// Saved visits. Port of `ObservationStore.swift` on plain SQLite, without iCloud sync.
+namespace zevra
+
+@derive(sql.Row)
+priv struct VisitRow {
+    id: str
+    device: str
+    url: str
+    title: str
+    started_at: f64
+    last_seen_at: f64
+    active_seconds: f64
+}
+
+pub fn create_tables() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS visits(
+            id TEXT PRIMARY KEY NOT NULL,
+            device TEXT NOT NULL,
+            url TEXT NOT NULL,
+            title TEXT NOT NULL,
+            started_at REAL NOT NULL,
+            last_seen_at REAL NOT NULL,
+            active_seconds REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS visits_by_last_seen ON visits(last_seen_at DESC, id);
+        CREATE INDEX IF NOT EXISTS visits_by_url ON visits(url);
+        """)?
+}
+
+/// Saves a checkpoint of a visit. An older checkpoint never replaces a newer one.
+pub fn save_visit(o: Observation) needs { sql.Db } fails { sql.Error } {
+    if !(o.active_seconds > 0.0) || !o.active_seconds.is_finite() { return }
+    let title = first_characters(o.title, TITLE_LIMIT)
+    let _ = sql"""
+        INSERT INTO visits(id, device, url, title, started_at, last_seen_at, active_seconds)
+        VALUES(${o.id}, ${o.device}, ${o.url}, $title, ${o.started_at}, ${o.last_seen_at}, ${o.active_seconds})
+        ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title, last_seen_at = excluded.last_seen_at,
+            active_seconds = excluded.active_seconds
+        WHERE excluded.active_seconds >= visits.active_seconds
+        """.exec()?
+}
+
+priv const BATCH: u64 = 200
+
+/// Newest visits first. Rules and search apply before the limit, so excluded pages never
+/// shorten the list.
+pub fn recent_visits(limit: u64, search: str, policy: Policy) -> Vec<Observation>
+    needs { sql.Db, CF } fails { sql.Error } {
+    let out: Vec<Observation> = []
+    let query = folded(search.trim())
+    let offset: u64 = 0
+    while out.len() < limit {
+        let rows = sql"""
+            SELECT id, device, url, title, started_at, last_seen_at, active_seconds FROM visits
+            ORDER BY last_seen_at DESC, id LIMIT ${BATCH.to_i64()} OFFSET ${offset.to_i64()}
+            """.query_as<VisitRow>()?
+        let n = rows.len()
+        for row in move rows {
+            if out.len() == limit { break }
+            if policy.accepted_url(row.url).is_none() { continue }
+            if !query.is_empty() && !folded(row.title).contains(query) && !folded(row.url).contains(query) { continue }
+            let VisitRow { id, device, url, title, started_at, last_seen_at, active_seconds } = move row
+            out.push(Observation { id, device, url, title, started_at, last_seen_at, active_seconds })
+        }
+        if n < BATCH { break }
+        offset += n
+    }
+    out
+}
+
+/// Visits last seen after `from`, newest first, that the rules let through.
+pub fn visits_since(from: f64, policy: Policy) -> Vec<Observation> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Observation> = []
+    let rows = sql"""
+        SELECT id, device, url, title, started_at, last_seen_at, active_seconds FROM visits
+        WHERE last_seen_at > $from ORDER BY last_seen_at DESC, id
+        """.query_as<VisitRow>()?
+    for row in move rows {
+        if policy.accepted_url(row.url).is_none() { continue }
+        let VisitRow { id, device, url, title, started_at, last_seen_at, active_seconds } = move row
+        out.push(Observation { id, device, url, title, started_at, last_seen_at, active_seconds })
+    }
+    out
+}

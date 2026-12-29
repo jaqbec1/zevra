@@ -1,0 +1,210 @@
+/// Finds the page in the front browser window. Port of `BrowserReader.swift`.
+/// Reads only window and document identities, never page text or form fields.
+namespace zevra
+
+pub struct Reader {
+    titles: PrivateTitles
+    engines: Map<str, Option<Engine>> = Map.new()
+}
+
+pub fn Reader.new() -> Reader needs { std.sys.Fs, CF } {
+    Reader { titles: PrivateTitles.load(SAFARI_RESOURCES) }
+}
+
+priv const NODE_LIMIT: u64 = 600
+priv const DEPTH_LIMIT: u64 = 10
+priv const LOOKUP_NS: u64 = 400_000_000
+priv const MESSAGE_TIMEOUT: f32 = 0.04
+pub const TITLE_LIMIT: u64 = 512
+
+/// An attribute that is absent is not the same as one that could not be read.
+priv enum Attribute { Value { r: Ref }, Absent, Failed }
+
+priv enum Lookup { Found { url: str, element: Ref }, Missing, Ambiguous, Incomplete }
+
+priv fn unavailable(reason: str) -> Reading { .Unavailable { reason: reason.clone() } }
+
+priv fn read_front_page(policy: Policy, mut reader: Reader, mut k: Keep) -> Reading
+    needs { CF, AX, Cocoa, std.sys.Fs, std.sys.Clock } {
+    if AX.trusted() == 0 { return unavailable("Accessibility permission needed") }
+    let waiting = "Waiting for a Chromium or WebKit browser"
+    let app = front_app() ?? return unavailable(waiting)
+    let engine = reader.engine_of(app, mut k) ?? return unavailable(waiting)
+    let pid = Cocoa.pid(app)
+    let name = match Cocoa.name(app) {
+        .Some(text) => text.text() ?? "Browser"
+        .None => "Browser"
+    }
+    let root = k.add(AX.application(pid)) ?? return unavailable("No active $name window")
+    let window = value(root, "AXFocusedWindow", mut k) ?? return unavailable("No active $name window")
+    if is_set(window, "AXMinimized", mut k) { return unavailable("No active $name window") }
+
+    // Checked before the address is read. A window that cannot be checked is skipped.
+    let unchecked = "$name window could not be checked"
+    let window_title = text_of(window, "AXTitle", mut k) ?? return unavailable(unchecked)
+    let children = children_of(window, mut k) ?? return unavailable(unchecked)
+    let labeled = has_incognito_label(children, mut k) ?? return unavailable(unchecked)
+    if labeled || reader.titles.is_private(window_title, engine, name) {
+        return unavailable("Private window · not recorded")
+    }
+
+    let (address, element) = match active_document(window, children, mut k) {
+        .Found { url, element } => (url.clone(), element)
+        .Missing => return unavailable("No web page found in $name")
+        .Ambiguous => return unavailable("$name shows more than one page")
+        .Incomplete => return unavailable("$name document lookup incomplete")
+    }
+    let url = policy.accepted_url(address) ?? return unavailable("Page excluded by your rules")
+
+    // Rules are applied before the document title is read or kept.
+    let title = text_of(element, "AXTitle", mut k) ?? ""
+    // Safari titles only the window.
+    if title.is_empty() { title = window_title }
+    let still = front_app() ?? return unavailable("Active application changed")
+    if Cocoa.pid(still) != pid { return unavailable("Active application changed") }
+    .Found { page: Page { url, title: page_title(title, name) }, browser: name }
+}
+
+/// Chromium window titles end with the browser name and sometimes a profile name.
+priv fn page_title(title: str, browser: str) -> str {
+    let end = last_index_of(title, " - $browser") ?? title.len()
+    first_characters(title[..end].clone(), TITLE_LIMIT)
+}
+
+pub fn first_characters(s: str, limit: u64) -> str {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < s.len() && n < limit {
+        at = std.text.next_grapheme(s, at)
+        n += 1
+    }
+    s[..at].clone()
+}
+
+priv fn front_app() -> Option<Ref> needs { Cocoa } { Cocoa.frontmost(workspace()?) }
+
+priv fn Reader.engine_of(mut reader: Reader, app: Ref, mut k: Keep) -> Option<Engine>
+    needs { CF, Cocoa, std.sys.Fs } {
+    let bundle = Cocoa.bundle_url(app)?.file_path(mut k)?
+    if reader.engines.lookup(bundle) is .Some(known) { return known }
+    let engine = detect_engine(bundle)
+    let _ = reader.engines.insert(move bundle, engine)
+    engine
+}
+
+/// Ardia leaves the mode out of the window title and labels its sidebar instead.
+/// Returns `.None` when a read fails, because the label may be the part that was missed.
+priv fn has_incognito_label(children: [Ref], mut k: Keep) -> Option<bool> needs { CF, AX } {
+    for child in children {
+        if checked_text(child, "AXRole", mut k)? != "AXGroup" { continue }
+        let nested: Vec<Ref> = match attribute(child, "AXChildren", mut k) {
+            .Value { r } => r.items() ?? []
+            .Absent => []
+            .Failed => return .None
+        }
+        for element in nested {
+            if checked_text(element, "AXRole", mut k)? == "AXGroup"
+                && checked_text(element, "AXTitle", mut k)? == "Incognito" { return .Some(true) }
+        }
+    }
+    .Some(false)
+}
+
+priv fn active_document(window: Ref, children: [Ref], mut k: Keep) -> Lookup
+    needs { CF, AX, std.sys.Clock } {
+    // Arc and Safari keep page content in split groups. Starting there avoids spending the
+    // budget on Arc's sidebar tabs and spaces.
+    let groups: Vec<Ref> = []
+    for child in children {
+        if (text_of(child, "AXRole", mut k) ?? "") == "AXSplitGroup" { groups.push(child) }
+    }
+    if !groups.is_empty() {
+        let found = web_area(groups, mut k)
+        return if found is .Missing { window_document(window, mut k) ?? .Missing } else { found }
+    }
+    // Chrome hides its web areas until assistive technology is detected, but publishes the
+    // active tab's address on the window itself.
+    window_document(window, mut k) ?? web_area(children, mut k)
+}
+
+priv fn window_document(window: Ref, mut k: Keep) -> Option<Lookup> needs { CF, AX } {
+    // Terminals and editors publish file addresses here.
+    let url = value(window, "AXDocument", mut k)?.address(mut k)?
+    let lower = std.text.lower(url)
+    if !(lower.starts_with("http:") || lower.starts_with("https:")) { return .None }
+    .Some(.Found { url, element: window })
+}
+
+/// A split view or an incomplete accessibility tree is deliberately not attributed.
+priv fn web_area(roots: [Ref], mut k: Keep) -> Lookup needs { CF, AX, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + LOOKUP_NS
+    let queue: Vec<(Ref, u64)> = [(root, 0) for root in roots]
+    let cursor: u64 = 0
+    let found: Option<Lookup> = .None
+    while cursor < queue.len() {
+        if std.sys.Clock.now() >= deadline { return .Incomplete }
+        let (node, depth) = queue[cursor]
+        cursor += 1
+        if is_set(node, "AXHidden", mut k) { continue }
+        let role = text_of(node, "AXRole", mut k) ?? ""
+        if role == "AXToolbar" { continue }
+        if role == "AXWebArea" {
+            if value(node, "AXURL", mut k) is .Some(link) {
+                if link.address(mut k) is .Some(url) {
+                    if found.is_some() { return .Ambiguous }
+                    found = .Some(.Found { url, element: node })
+                }
+            }
+            continue // Never traverse article text, links or form fields.
+        }
+        if depth >= DEPTH_LIMIT { return .Incomplete }
+        let children = children_of(node, mut k) ?? continue
+        if queue.len() + children.len() > NODE_LIMIT { return .Incomplete }
+        for child in children { queue.push((child, depth + 1)) }
+    }
+    found ?? .Missing
+}
+
+priv const AX_NO_VALUE: i32 = -25212
+priv const AX_UNSUPPORTED: i32 = -25205
+
+priv fn attribute(element: Ref, name: str, mut k: Keep) -> Attribute needs { CF, AX } {
+    let key = k.string(name) ?? return .Failed
+    let _ = AX.set_timeout(element, MESSAGE_TIMEOUT)
+    let raw: u64 = 0
+    match AX.copy_value(element, key, mut raw) {
+        0 => {
+            if raw == 0 { return .Absent }
+            let r = Ref { raw }
+            let _ = k.add(.Some(r))
+            .Value { r }
+        }
+        AX_NO_VALUE | AX_UNSUPPORTED => .Absent
+        _ => .Failed
+    }
+}
+
+priv fn value(element: Ref, name: str, mut k: Keep) -> Option<Ref> needs { CF, AX } {
+    if attribute(element, name, mut k) is .Value { r } { .Some(r) } else { .None }
+}
+
+priv fn text_of(element: Ref, name: str, mut k: Keep) -> Option<str> needs { CF, AX } {
+    value(element, name, mut k)?.text()
+}
+
+/// Text of an attribute, empty when it is absent and `.None` when it could not be read.
+priv fn checked_text(element: Ref, name: str, mut k: Keep) -> Option<str> needs { CF, AX } {
+    match attribute(element, name, mut k) {
+        .Value { r } => .Some(r.text() ?? "")
+        .Absent => .Some("")
+        .Failed => .None
+    }
+}
+
+priv fn children_of(element: Ref, mut k: Keep) -> Option<Vec<Ref>> needs { CF, AX } {
+    value(element, "AXChildren", mut k)?.items()
+}
+
+priv fn is_set(element: Ref, name: str, mut k: Keep) -> bool needs { CF, AX } {
+    if value(element, name, mut k) is .Some(flag) { flag.is_true() } else { false }
+}

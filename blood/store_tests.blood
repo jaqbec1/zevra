@@ -1,0 +1,85 @@
+namespace zevra
+
+priv fn visit(id: str, device: str, url: str, seconds: f64) -> Observation {
+    Observation {
+        id: id.clone(), device: device.clone(), url: url.clone(), title: "Fixture"
+        started_at: 0.0, last_seen_at: 100.0, active_seconds: seconds
+    }
+}
+
+test "browsing searches older visits and applies rules before the limit" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        for i in 0..310u64 {
+            let host = if i < 205 { "excluded.example.com" } else { "example.org" }
+            save_visit(Observation {
+                title: if i == 309 { "Café: a video worth revisiting" } else { "Material $i" }
+                last_seen_at: 100_000.0 - i.to_f64()
+                ..visit("visit-$i", "mac", "https://$host/material/$i", 10.0)
+            })?
+        }
+        let p = Policy { enabled: true, excluded: ["excluded.example.com"] }
+        let first = recent_visits(101, "", p)?
+        assert first.len() == 101
+        assert first[0].url == "https://example.org/material/205"
+        assert first[100].url == "https://example.org/material/305"
+        assert recent_visits(201, "", p)?.len() == 105
+        assert recent_visits(100, "  CAFE  ", p)?[0].title == "Café: a video worth revisiting"
+        assert recent_visits(100, "/material/309", p)?.len() == 1
+        assert recent_visits(100, "excluded.example.com", p)?.is_empty()
+        assert recent_visits(100, "no such material", p)?.is_empty()
+        assert recent_visits(0, "", p)?.is_empty()
+    }
+}
+
+test "checkpoints are idempotent and survive reopening" {
+    provide { std.sys.Host, CF } {
+        let dir = std.r#test.TempDir.with_prefix("zevra-store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("visits.sqlite")?
+        let p = Policy { enabled: true }
+        let older = visit("one", "mac", "https://example.com/a", 4.0)
+        provide { sql.sqlite.Open(path, .{}) } {
+            create_tables()?
+            save_visit(older)?
+            save_visit(older)?
+            save_visit(visit("one", "mac", "https://example.com/a", 8.0))?
+            save_visit(older)?
+            save_visit(visit("empty", "mac", "https://example.com/b", 0.0))?
+        }
+        provide { sql.sqlite.Open(path, .{}) } {
+            create_tables()?
+            let saved = recent_visits(10, "", p)?
+            assert saved.len() == 1
+            assert saved[0].active_seconds == 8.0
+        }
+    }
+}
+
+test "a file that is not a database is refused and left unchanged" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("zevra-store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("visits.sqlite")?
+        let original = "synthetic data that must survive, long enough to look like a real file header"
+        std.sys.write_text(path, original)?
+        let refused = try { provide { sql.sqlite.Open(path, .{}) } { create_tables()? }; false } catch { _ => true }
+        assert refused
+        assert std.sys.Fs.read_text(path)? == original
+    }
+}
+
+test "settings start with capture off and are not replaced when unreadable" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("zevra-settings")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("settings.json")?
+        let fresh = Settings.load(path)?
+        assert !fresh.capture_enabled && !fresh.policy().enabled
+        assert Settings.load(path)? == fresh
+        std.sys.write_text(path, "{ damaged")?
+        let damaged = try { let _ = Settings.load(path)?; false } catch { _ => true }
+        assert damaged
+        assert std.sys.Fs.read_text(path)? == "{ damaged"
+    }
+}

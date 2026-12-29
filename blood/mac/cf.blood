@@ -1,0 +1,129 @@
+/// CoreFoundation values: strings, URLs, arrays, dictionaries and property lists.
+namespace zevra
+
+/// Borrowed pointer to a CoreFoundation, Accessibility or Objective-C object.
+@derive(Copy)
+@repr(transparent)
+pub struct Ref { priv raw: u64 }
+
+@derive(Copy)
+@repr(C)
+priv struct CfRange { location: i64, length: i64 }
+
+priv const UTF8: u32 = 0x08000100
+priv const FOLD_CASE_AND_DIACRITICS: u64 = 129
+
+pub extern service CF {
+    fn release(r: Ref) = "CFRelease"
+    fn type_of(r: Ref) -> u64 = "CFGetTypeID"
+    fn string_type() -> u64 = "CFStringGetTypeID"
+    fn url_type() -> u64 = "CFURLGetTypeID"
+    fn array_type() -> u64 = "CFArrayGetTypeID"
+    fn dictionary_type() -> u64 = "CFDictionaryGetTypeID"
+    fn boolean_type() -> u64 = "CFBooleanGetTypeID"
+    fn boolean(r: Ref) -> u8 = "CFBooleanGetValue"
+    fn string_new(alloc: Option<Ref>, @ptr bytes: [u8], len: i64, encoding: u32, bom: u8) -> Option<Ref> = "CFStringCreateWithBytes"
+    fn string_len(s: Ref) -> i64 = "CFStringGetLength"
+    fn string_bytes(s: Ref, move range: CfRange, encoding: u32, loss: u8, bom: u8, @ptr mut out: [u8], cap: i64, mut used: i64) -> i64 = "CFStringGetBytes"
+    fn string_copy(alloc: Option<Ref>, cap: i64, s: Ref) -> Option<Ref> = "CFStringCreateMutableCopy"
+    fn string_fold(s: Ref, flags: u64, locale: Option<Ref>) = "CFStringFold"
+    fn url_absolute(url: Ref) -> Option<Ref> = "CFURLCopyAbsoluteURL"
+    fn url_new(alloc: Option<Ref>, text: Ref, base: Option<Ref>) -> Option<Ref> = "CFURLCreateWithString"
+    fn url_string(url: Ref) -> Option<Ref> = "CFURLGetString"
+    fn url_path(url: Ref, style: i64) -> Option<Ref> = "CFURLCopyFileSystemPath"
+    fn array_len(a: Ref) -> i64 = "CFArrayGetCount"
+    fn array_at(a: Ref, i: i64) -> Option<Ref> = "CFArrayGetValueAtIndex"
+    fn dictionary_len(d: Ref) -> i64 = "CFDictionaryGetCount"
+    fn dictionary_get(d: Ref, key: Ref) -> Option<Ref> = "CFDictionaryGetValue"
+    fn dictionary_entries(d: Ref, @ptr mut keys: [u64], @ptr mut values: [u64]) = "CFDictionaryGetKeysAndValues"
+    fn data_new(alloc: Option<Ref>, @ptr bytes: [u8], len: i64) -> Option<Ref> = "CFDataCreate"
+    fn plist_new(alloc: Option<Ref>, data: Ref, options: u64, format: Option<Ref>, error: Option<Ref>) -> Option<Ref> = "CFPropertyListCreateWithData"
+}
+
+/// Owns every object created during one operation and releases them together.
+pub struct Keep { priv refs: Vec<Ref> = [] }
+
+pub fn Keep.add(mut k: Keep, r: Option<Ref>) -> Option<Ref> {
+    if r is .Some(owned) { k.refs.push(owned) }
+    r
+}
+
+pub fn Keep.release_all(mut k: Keep) needs { CF } {
+    for r in k.refs { CF.release(r) }
+    k.refs.clear()
+}
+
+pub fn Keep.string(mut k: Keep, s: str) -> Option<Ref> needs { CF } {
+    let bytes = std.bytes.of_str(s)
+    k.add(CF.string_new(.None, bytes, bytes.len().to_i64(), UTF8, 0))
+}
+
+pub fn Ref.text(r: Ref) -> Option<str> needs { CF } {
+    if CF.type_of(r) != CF.string_type() { return .None }
+    let units = CF.string_len(r)
+    // One UTF-16 unit never needs more than three UTF-8 bytes.
+    let buffer: Vec<u8> = Vec.filled(units.to_u64() * 3 + 1, 0)
+    let used: i64 = 0
+    let cap = buffer.len().to_i64()
+    let _ = CF.string_bytes(r, CfRange { location: 0, length: units }, UTF8, 0, 0, mut buffer, cap, mut used)
+    (try std.text.from_utf8_slice(buffer.view_of()[..used.to_u64()])).ok()
+}
+
+pub fn Ref.is_true(r: Ref) -> bool needs { CF } {
+    CF.type_of(r) == CF.boolean_type() && CF.boolean(r) != 0
+}
+
+pub fn Ref.items(r: Ref) -> Option<Vec<Ref>> needs { CF } {
+    if CF.type_of(r) != CF.array_type() { return .None }
+    let out: Vec<Ref> = []
+    for i in 0..CF.array_len(r).to_u64() {
+        if CF.array_at(r, i.to_i64()) is .Some(item) { out.push(item) }
+    }
+    .Some(out)
+}
+
+pub fn Ref.get(r: Ref, key: str, mut k: Keep) -> Option<Ref> needs { CF } {
+    if CF.type_of(r) != CF.dictionary_type() { return .None }
+    CF.dictionary_get(r, k.string(key)?)
+}
+
+/// Values of a dictionary, in no particular order.
+pub fn Ref.values(r: Ref) -> Vec<Ref> needs { CF } {
+    if CF.type_of(r) != CF.dictionary_type() { return [] }
+    let n = CF.dictionary_len(r).to_u64()
+    let keys: Vec<u64> = Vec.filled(n, 0)
+    let values: Vec<u64> = Vec.filled(n, 0)
+    CF.dictionary_entries(r, mut keys, mut values)
+    [Ref { raw } for raw in values]
+}
+
+/// Absolute address of a URL object, or the text itself when it is a string.
+pub fn Ref.address(r: Ref, mut k: Keep) -> Option<str> needs { CF } {
+    if CF.type_of(r) != CF.url_type() { return r.text() }
+    CF.url_string(k.add(CF.url_absolute(r))?)?.text()
+}
+
+pub fn Ref.file_path(r: Ref, mut k: Keep) -> Option<str> needs { CF } {
+    if CF.type_of(r) != CF.url_type() { return .None }
+    k.add(CF.url_path(r, 0))?.text()
+}
+
+pub fn Keep.plist(mut k: Keep, bytes: [u8]) -> Option<Ref> needs { CF } {
+    let data = k.add(CF.data_new(.None, bytes, bytes.len().to_i64()))?
+    k.add(CF.plist_new(.None, data, 0, .None, .None))
+}
+
+pub fn Keep.plist_file(mut k: Keep, path: str) -> Option<Ref> needs { CF, std.sys.Fs } {
+    let bytes = (try std.sys.Fs.read(path)).ok()?
+    k.plist(bytes)
+}
+
+/// `text` without case and diacritics, matching the `[cd]` search in the Swift app.
+pub fn folded(text: str) -> str needs { CF } {
+    let k = Keep {}
+    defer k.release_all()
+    let source = k.string(text) ?? return text.clone()
+    let copy = k.add(CF.string_copy(.None, 0, source)) ?? return text.clone()
+    CF.string_fold(copy, FOLD_CASE_AND_DIACRITICS, .None)
+    copy.text() ?? text.clone()
+}

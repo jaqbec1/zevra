@@ -1,0 +1,377 @@
+/// The window, drawn after `design/motion.html`. Shapes and colors are in `ink.blood`.
+namespace zevra
+
+priv const PANELS: [Panel; 3] = [.History, .Capture, .General]
+priv const EDGE: f32 = 28.0
+/// The widest useful line. A wider window gets more margin.
+priv const WIDEST: f32 = 1000.0
+priv const TIME: f32 = 78.0
+priv const GAP: f32 = 18.0
+/// Room for the buttons of a visit.
+priv const ACTIONS: f32 = 262.0
+
+priv fn tab_name(p: Panel) -> str {
+    match p { .History => "HISTORY", .Capture => "PRIVACY", .General => "ABOUT" }
+}
+
+priv fn page_id() -> ui.Id { ui.key("root").child("page") }
+pub fn tab_id(p: Panel) -> ui.Id { page_id().child("tabs").child(tab_name(p)) }
+pub fn search_id() -> ui.Id { page_id().child("history").child("find").child("search") }
+
+priv fn mono(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_MONO) }
+
+/// Text styles and the usable width.
+@derive(Copy)
+priv struct Look { body: ui.StyleId, dim: ui.StyleId, small: ui.StyleId, hot: ui.StyleId, action: ui.StyleId, strong: ui.StyleId, width: f32 }
+
+priv fn text_style(size: f32, color: ui.Color) -> ui.Style { ui.Style { font: mono(size), color: .Some(color) } }
+
+priv fn press_style(color: ui.Color, over: ui.Color) -> ui.Style {
+    // A button without a fill of its own gets the toolkit's gray one.
+    ui.Style {
+        bg: .Some(ui.Color.clear()), hover_color: .Some(over), pressed_color: .Some(over)
+        pad: ui.Insets.xy(0.0, 4.0), ..text_style(12.0, color)
+    }
+}
+
+priv fn Look.new(mut v: ui.View<Msg>) -> Look {
+    Look {
+        body: v.style(text_style(13.0, white()))
+        dim: v.style(text_style(13.0, dim()))
+        small: v.style(text_style(11.5, faint()))
+        hot: v.style(text_style(13.0, hot()))
+        action: v.style(press_style(faint(), hot()))
+        strong: v.style(press_style(hot(), white()))
+        width: std.num.min(v.width(), WIDEST) - 2.0 * EDGE
+    }
+}
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let look = Look.new(mut v)
+    let root = v.style(ui.Style { bg: .Some(paper()) })
+    v.col("root", ui.Box { h: .Fill, align: .Center, style: root }) { mut v =>
+        v.key(.Char { ch: '/' }, ui.Mods {}, .FocusSearch)
+        let pad = ui.Insets { left: 0.0, top: 48.0, right: 0.0, bottom: 14.0 }
+        v.col("page", ui.Box { w: .Fixed { pt: look.width }, h: .Fill, pad }) { mut v =>
+            masthead(a, look, mut v)
+            tabs(a.panel, look, mut v)
+            match a.panel {
+                .History => history(a, look, mut v)
+                .Capture => privacy(a, look, mut v)
+                .General => about(a, look, mut v)
+            }
+            if a.notice is .Some(n) { notice(n, look, mut v) }
+            footer(a, look, mut v)
+        }
+    }
+}
+
+priv fn masthead(a: App, look: Look, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { align: .Start }) { mut v =>
+        let cut = v.spring("cut", if a.entered { 1.0 } else { 0.0 }, motion.DRIFT)
+        wordmark(mut v, cut)
+        v.space()
+        capture_switch(a, look, mut v)
+    }
+    v.spacer("gap", .Fill, .Fixed { pt: 16.0 })
+    v.row("today", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let shown = v.spring("today", if a.entered { 1.0 } else { 0.0 }, motion.REFLOW)
+        v.text("you", "today you spent", look.body)
+        tape(mut v, "time", std.text.upper(duration(a.today.seconds)), 3, shown)
+        v.text("on", "on", look.body)
+        let n = a.today.pages
+        v.row("end", ui.Box { w: .Hug, align: .Center }) { mut v =>
+            tape(mut v, "pages", if n == 1 { "1 PAGE" } else { "$n PAGES" }, 7, shown)
+            v.text("stop", ".", look.body)
+        }
+    }
+    v.spacer("gap2", .Fill, .Fixed { pt: 6.0 })
+    v.text_box("status", voice(a.status), .Fill, .Hug, look.dim)
+    v.describe_live_polite()
+    v.spacer("gap3", .Fill, .Fixed { pt: 22.0 })
+}
+
+/// Status lines are written as sentences elsewhere. The window speaks in lower case.
+priv fn voice(status: str) -> str { "${std.text.lower(status).replace(" · ", ". ")}." }
+
+priv fn capture_switch(a: App, look: Look, mut v: ui.View<Msg>) {
+    v.row("record", ui.Box { w: .Hug, gap: 7.0, align: .Center }) { mut v =>
+        if a.demo { return v.text("state", "demo", look.dim) }
+        let flip = v.spring("beat", if a.beat { 1.0 } else { 0.0 }, motion.DRIFT)
+        light(mut v, a.observing, if a.beat { flip } else { 1.0 - flip })
+        let state = if a.storage_failed { "stopped" } else if !a.capturing() { "paused" }
+            else if a.observing { "recording" } else { "waiting" }
+        v.text("state", state, if a.observing { look.hot } else { look.dim })
+        if a.storage_failed { return }
+        v.text("slash", "/", look.dim)
+        v.button_styled("capture", if a.capturing() { "pause" } else { "resume" }, look.action, .ToggleCapture)
+        v.describe_click_label(if a.capturing() { "Pause recording" } else { "Resume recording" })
+    }
+}
+
+priv fn tabs(open: Panel, look: Look, mut v: ui.View<Msg>) {
+    let spans: [(f32, f32); 3] = [(0.0, 0.0); 3]
+    let x: f32 = 0.0
+    let at: u64 = 0
+    for i in 0..PANELS.len() {
+        let w = v.measure_text(tab_name(PANELS[i]), mono(13.0)).ceil()
+        spans[i] = (x, w)
+        x += w + 20.0
+        if PANELS[i] == open { at = i }
+    }
+    v.row("tabs", ui.Box { gap: 20.0 }) { mut v =>
+        for i in 0..PANELS.len() {
+            let on = i == at
+            let st = v.style(ui.Style {
+                font: mono(13.0), color: .Some(if on { white() } else { dim() }), bg: .Some(ui.Color.clear())
+                hover_color: .Some(white()), pressed_color: .Some(white()), pad: ui.Insets.all(0.0)
+            })
+            let name = tab_name(PANELS[i])
+            v.button_box(name, name, .Fixed { pt: spans[i].1 }, .Fixed { pt: 26.0 }, st, .Open { panel: PANELS[i] })
+            v.on_key(.Right, ui.Mods {}, .Walk { panel: PANELS[(i + 1) % 3] })
+            v.on_key(.Left, ui.Mods {}, .Walk { panel: PANELS[(i + 2) % 3] })
+        }
+    }
+    let left = v.spring("mark-x", spans[at].0, motion.SETTLE)
+    let wide = v.spring("mark-w", spans[at].1, motion.SETTLE)
+    tab_marks(mut v, look.width, spans, left, wide)
+    v.spacer("under-tabs", .Fill, .Fixed { pt: 16.0 })
+}
+
+/// The placeholder takes the text color, so an empty field is drawn faint.
+priv fn field(key: str, hint: str, value: str, mut v: ui.View<Msg>, send: |move str| -> Msg) {
+    let style = v.style(ui.Style {
+        font: mono(13.0), pad: ui.Insets.xy(14.0, 10.0), bg: .Some(ui.Color.clear())
+        color: .Some(if value.is_empty() { faint() } else { white() })
+    })
+    v.field(key, hint, value, ui.FieldSpec { h: .Fixed { pt: 40.0 }, style }, send)
+}
+
+/// A field on a plate with something at its right end.
+priv fn plate(key: str, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(panel_ink()) })
+    let pad = ui.Insets { left: 0.0, top: 0.0, right: 14.0, bottom: 0.0 }
+    v.row(key, ui.Box { align: .Center, gap: 14.0, pad, style }, body)
+}
+
+priv fn history(a: App, look: Look, mut v: ui.View<Msg>) {
+    let fade = v.style(ui.Style { fade_enter: true })
+    v.col("history", ui.Box { h: .Fill, gap: 8.0, style: fade }) { mut v =>
+        plate("find", mut v) { mut v =>
+            field("search", "search titles or URLs", a.search, mut v) { move text => .Search { text } }
+            v.on_key(.Escape, ui.Mods {}, .Search { text: "" })
+            v.text("key", "/", look.small)
+        }
+        if a.visits.is_empty() { return empty(!a.search.trim().is_empty(), look, mut v) }
+        let longest: f64 = 1.0
+        for row in a.visits { longest = std.num.max(longest, row.visit.active_seconds) }
+        v.scroll("visits", ui.Box { h: .Fill }) { mut v =>
+            for row in a.visits { visit_row(row, a, longest, look, mut v) }
+            if a.has_more { v.button_styled("load", "load more visits", look.strong, .LoadMore) }
+        }
+    }
+}
+
+priv fn empty(searching: bool, look: Look, mut v: ui.View<Msg>) {
+    v.col("empty", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 22.0) }) { mut v =>
+        v.text("title", if searching { "no matching visits" } else { "no visits to show" }, look.body)
+        let hint = if searching { "try a different title or URL." } else {
+            "spend a few seconds on a page in your browser, or remove a rule in privacy."
+        }
+        v.text_box("hint", hint, .Fill, .Hug, look.dim)
+    }
+}
+
+/// A number from the visit's id, so that its stripes stay the same.
+priv fn seed_of(id: str) -> u64 {
+    let n: u64 = 1
+    for i in 0..id.len() { n = (n * 31 + id.byte(i).to_u64()) % 997 }
+    n
+}
+
+priv fn is_struck(o: Observation, striking: Option<str>) -> bool {
+    let .Some(domain) = striking else { return false }
+    let .Some(parts) = UrlParts.parse(o.url) else { return false }
+    let host = std.text.lower(parts.host)
+    host == domain || host.ends_with(".$domain")
+}
+
+priv fn visit_row(row: VisitRowView, a: App, longest: f64, look: Look, mut v: ui.View<Msg>) {
+    let o = row.visit
+    let seed = seed_of(o.id)
+    let struck = is_struck(o, a.striking)
+    // Rows slide to their new place when the list closes up.
+    let moves = v.style(ui.Style { animate: true, fade_enter: true, transition: .Curve(motion.REFLOW.enter) })
+    v.col(o.id, ui.Box { pad: ui.Insets.xy(0.0, 8.0), style: moves }) { mut v =>
+        let wide = look.width - BAR - TIME - 2.0 * GAP
+        v.row("page", ui.Box { gap: GAP, align: .Center }) { mut v =>
+            v.stack("title", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 22.0 } }) { mut v =>
+                title(if o.title.is_empty() { "Untitled page" } else { o.title }, a.search.trim(), wide, look, mut v)
+                let cover = v.spring("strike", if struck { 1.0 } else { 0.0 }, motion.REFLOW)
+                tape_strip(mut v, wide, 22.0, seed + 30, cover)
+            }
+            let full = (o.active_seconds / longest).to_f32() * BAR
+            bar(mut v, v.spring("bar", if a.entered { full } else { 0.0 }, motion.DRIFT), seed)
+            let time = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MONO, .Right), color: .Some(hot()) })
+            v.text_box("time", duration(o.active_seconds), .Fixed { pt: TIME }, .Hug, time)
+        }
+        v.row("more", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+            let mac = if o.device == a.settings.device { "this Mac" } else { "another Mac" }
+            let when = " · ${row.seen} · $mac"
+            // The address gives way first, so the date stays readable.
+            let room = (look.width - ACTIONS - v.measure_text(when, mono(11.5))) / v.measure_text("0", mono(11.5))
+            let place = shortened(bare(o.url), std.num.clamp(room - 1.0, 12.0, 60.0).to_u64())
+            v.text_box("where", fitted("$place$when", look.width - ACTIONS, 11.5, mut v), .Fill, .Hug, look.small)
+            v.row("copying", ui.Box { w: .Fixed { pt: 62.0 }, h: .Fixed { pt: 22.0 }, justify: .End, align: .Center }) { mut v =>
+                let copied = a.copied == .Some(o.id.clone())
+                let shown = v.spring("copied", if copied { 1.0 } else { 0.0 }, motion.REFLOW)
+                if copied { tape(mut v, "done", "copied", 11, shown) } else {
+                    v.button_styled("copy", "copy", look.action, .CopyVisit { id: o.id.clone() })
+                }
+            }
+            v.button_styled("open", "open ↗", look.action, .OpenVisit { id: o.id.clone() })
+            v.button_styled("never", "never record", look.action, .NeverRecord { id: o.id.clone() })
+        }
+    }
+}
+
+/// One line, with the searched text in red.
+priv fn title(text: str, query: str, width: f32, look: Look, mut v: ui.View<Msg>) {
+    let line = fitted(text, width, 13.0, mut v)
+    v.row("line", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("text", line, look.body) }
+    let .Some(from) = find_ignoring_case(line, query) else { return }
+    let left = v.measure_text(line[..from], mono(13.0))
+    let found = line[from..from + query.len()]
+    let over = v.style(ui.Style { bg: .Some(paper()) })
+    v.row("match", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("over", ui.Box { w: .Hug, style: over }) { mut v => v.text("found", found, look.hot) }
+    }
+}
+
+priv fn low(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// Folds ASCII letters only, so both strings keep their byte positions.
+pub fn find_ignoring_case(text: str, query: str) -> Option<u64> {
+    if query.is_empty() || query.len() > text.len() { return .None }
+    for from in 0..text.len() - query.len() + 1 {
+        let same = true
+        for i in 0..query.len() {
+            if low(text.byte(from + i)) != low(query.byte(i)) {
+                same = false
+                break
+            }
+        }
+        if same { return .Some(from) }
+    }
+    .None
+}
+
+/// Cuts a line that is too long for `width`.
+priv fn fitted(text: str, width: f32, size: f32, mut v: ui.View<Msg>) -> str {
+    if v.measure_text(text, mono(size)) <= width { return text.clone() }
+    let room = (width / v.measure_text("0", mono(size))).to_u64()
+    let end: u64 = 0
+    for _ in 1..room { if end < text.len() { end = std.text.next_grapheme(text, end) } }
+    "${text[..end]}…"
+}
+
+priv fn bare(url: str) -> str { if (try url.find("://")).ok() is .Some(at) { url[at + 3..].clone() } else { url.clone() } }
+
+/// Keeps both ends of a long address.
+priv fn shortened(url: str, limit: u64) -> str {
+    let n = url.len()
+    // Stored addresses are ASCII, so every byte is a character boundary.
+    if n <= limit { return url.clone() }
+    let half = limit / 2
+    "${url[..half]}…${url[n - half..]}"
+}
+
+pub fn duration(seconds: f64) -> str {
+    let total = seconds.round().to_u64()
+    let hours = total / 3600
+    let minutes = total / 60 % 60
+    let rest = total % 60
+    if hours > 0 { return "${hours}h ${minutes}m" }
+    if minutes == 0 { "${rest}s" } else if rest == 0 { "${minutes}m" } else { "${minutes}m ${rest}s" }
+}
+
+/// A scrolling tab. Sections in it are set apart by space, not boxes.
+priv fn sheet(key: str, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let fade = v.style(ui.Style { fade_enter: true })
+    v.scroll(key, ui.Box { h: .Fill, gap: 26.0, style: fade }, body)
+}
+
+priv fn section(key: str, heading: str, text: str, look: Look, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        v.text("heading", heading, look.body)
+        v.describe_heading()
+        v.text_box("text", text, .Fill, .Hug, look.dim)
+        v.spacer("gap", .Fill, .Fixed { pt: 2.0 })
+        body(mut v)
+    }
+}
+
+priv fn privacy(a: App, look: Look, mut v: ui.View<Msg>) {
+    sheet("privacy", mut v) { mut v =>
+        section("access", if a.trusted { "ACCESSIBILITY IS ON" } else { "ACCESSIBILITY IS NEEDED" },
+            "macOS grants broad access to app interfaces. Zevra uses it only to find the active page in your browser. private windows are skipped, page text is never read.",
+            look, mut v) { mut v =>
+            if !a.trusted && !a.demo { v.button_styled("grant", "grant access…", look.strong, .AskForTrust) }
+        }
+        section("never", "NEVER THESE DOMAINS",
+            "subdomains are included. matching visits disappear from history but stay saved.",
+            look, mut v) { mut v => rule_list(a, .Never, "private.example.com", a.never_draft, look, mut v) }
+        section("only", "ONLY THESE DOMAINS",
+            "optional. with an empty list, every page that is not excluded can be recorded. built-in exclusions always apply.",
+            look, mut v) { mut v => rule_list(a, .Only, "example.com", a.only_draft, look, mut v) }
+    }
+}
+
+priv fn rule_list(a: App, list: RuleList, hint: str, draft: str, look: Look, mut v: ui.View<Msg>) {
+    for domain in a.rules(list) {
+        let moves = v.style(ui.Style { animate: true, fade_enter: true })
+        v.row(domain, ui.Box { align: .Center, style: moves }) { mut v =>
+            tape(mut v, "domain", domain, seed_of(domain), 1.0)
+            v.space()
+            v.button_styled("remove", "remove", look.strong, .RemoveRule { list, domain: domain.clone() })
+        }
+    }
+    plate("add", mut v) { mut v =>
+        field("domain", hint, draft, mut v) { move text => .Draft { list, text } }
+        v.on_key(.Enter, ui.Mods {}, .AddRule { list })
+        v.button_styled("save", "add", look.strong, .AddRule { list })
+    }
+    if a.rule_error is .Some((where_, why)) && where_ == list { v.text_box("error", why, .Fill, .Hug, look.hot) }
+}
+
+priv fn about(a: App, look: Look, mut v: ui.View<Msg>) {
+    sheet("about", mut v) { mut v =>
+        section("storage", if a.storage_failed { "STORAGE IS UNAVAILABLE" } else { "STORED ON THIS MAC" },
+            "this port keeps its own database. it does not read or change the data of the Swift app, and it does not use iCloud or AI services.",
+            look, mut v) { mut _v => }
+        section("missing", "NOT PORTED",
+            "closing the window quits Zevra. the menu bar item, launch at login, library and suggestions are only in the Swift app.",
+            look, mut v) { mut _v => }
+    }
+}
+
+priv fn notice(n: Notice, look: Look, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style { bg: .Some(rgb(0x1c1a19)), fade_enter: true, fade_exit: true, enter_dy: 12.0 })
+    v.row("notice", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(14.0, 8.0), style: bar }) { mut v =>
+        v.text_box("text", n.text, .Fill, .Hug, look.body)
+        v.describe_live_polite()
+        match n.undo {
+            .Some(domain) => v.button_styled("undo", "undo", look.strong, .RemoveRule { list: .Never, domain: domain.clone() })
+            .None => v.button_styled("ok", "ok", look.strong, .DismissNotice)
+        }
+    }
+}
+
+priv fn footer(a: App, look: Look, mut v: ui.View<Msg>) {
+    v.row("footer", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text("where", if a.demo { "sample data" } else { "stored on this Mac only" }, look.small)
+        if a.panel == .History { v.button_styled("refresh", "refresh", look.action, .Refresh) }
+        v.space()
+        v.text("estimate", "active time is an estimate", look.small)
+    }
+}

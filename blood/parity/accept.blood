@@ -1,0 +1,13 @@
+/// Prints the recorded form of each address on stdin, or `-` when it is refused.
+/// `compare.sh` runs it against the Swift original.
+namespace zevra.parity
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let policy = zevra.Policy { enabled: true, excluded: ["private.example.com"] }
+    let out = ""
+    for line in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() {
+        out.push(policy.accepted_url(line) ?? "-")
+        out.push("\n")
+    }
+    std.sys.Stdio.write_out(out)?
+}

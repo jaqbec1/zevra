@@ -1,0 +1,14 @@
+/// Prints the engine found in each app bundle on stdin, or `-`.
+/// `engines.sh` runs it against the Swift original.
+namespace zevra.parity.engines
+
+pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out = ""
+    provide { zevra.MacFrameworks } {
+        for bundle in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() {
+            out.push(match zevra.detect_engine(bundle) { .Some(.Chromium) => "chromium", .Some(.WebKit) => "webKit", .None => "-" })
+            out.push("\n")
+        }
+    }
+    std.sys.Stdio.write_out(out)?
+}

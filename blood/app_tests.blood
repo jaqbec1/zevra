@@ -1,0 +1,275 @@
+namespace zevra
+
+/// A Mac whose front browser shows one page, seen through the capture rules.
+priv layer Desktop.Fake(url: str, idle: f64, granted: bool, happened: Vec<DesktopEvent>): Desktop {
+    fn trusted() -> bool { granted }
+    fn ask_for_trust() {}
+    fn idle_seconds() -> f64 { idle }
+    fn read_page(policy: Policy, mut _reader: Reader) -> Reading {
+        match policy.accepted_url(url) {
+            .Some(accepted) => .Found { page: Page { url: accepted, title: "Synthetic page" }, browser: "Browser" }
+            .None => .Unavailable { reason: "Page excluded by your rules" }
+        }
+    }
+    fn events() -> Vec<DesktopEvent> { happened.clone() }
+    fn open_url(_url: str) -> bool { true }
+    fn copy_text(_text: str) -> bool { true }
+    fn prefers_calm() -> bool { false }
+}
+
+priv const ARTICLE: str = "https://example.com/article"
+
+priv struct Sample { at: f64, url: str = ARTICLE, idle: f64 = 0.0, granted: bool = true, events: Vec<DesktopEvent> = [] }
+
+priv fn new_app(device: str) -> App {
+    let settings = Settings { device: device.clone(), capture_enabled: true, allowed: "example.com" }
+    App.new(settings, .None, false, Reader { titles: PrivateTitles { safari: [] } })
+}
+
+priv fn App.see(mut a: App, s: Sample) needs { sql.Db, CF, std.sys.Clock, std.sys.Random } {
+    provide { Desktop.Fake(s.url.clone(), s.idle, s.granted, s.events.clone()) } { a.tick(s.at, s.at) }
+}
+
+priv fn total(a: App) -> f64 {
+    let out: f64 = 0.0
+    for row in a.visits { out += row.visit.active_seconds }
+    out
+}
+
+test "rules, tracker and store keep visits of two devices apart" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        for device in ["mac-one", "mac-two"] {
+            let a = new_app(device)
+            for s in [
+                Sample { at: 0.0 }, Sample { at: 2.0 },
+                Sample { at: 4.0, url: "https://example.com/account" }, Sample { at: 6.0 },
+            ] { a.see(s) }
+        }
+        let a = new_app("viewer")
+        a.refresh()
+        assert a.visits.len() == 2
+        assert total(a) == 4.0
+        assert a.visits[0].visit.device != a.visits[1].visit.device
+    }
+}
+
+test "idle time, missing permission, pausing and excluded pages add no time" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        for interruption in [
+            Sample { at: 4.0, idle: 60.0 }, Sample { at: 4.0, granted: false },
+            Sample { at: 4.0, url: "https://elsewhere.org/" },
+        ] {
+            sql.exec_script("DELETE FROM visits")?
+            let a = new_app("mac")
+            for s in [Sample { at: 0.0 }, Sample { at: 2.0 }, interruption.clone(), Sample { at: 5.0 }] { a.see(s) }
+            assert total(a) == 2.0
+        }
+        sql.exec_script("DELETE FROM visits")?
+        let a = new_app("mac")
+        a.set_capture(false)
+        a.see(Sample { at: 0.0 })
+        a.see(Sample { at: 2.0 })
+        a.refresh()
+        assert a.visits.is_empty()
+        assert a.status == "Capture is paused"
+    }
+}
+
+test "a sleeping screen, another session and switching apps end the visit" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        let a = new_app("mac")
+        a.see(Sample { at: 0.0 })
+        a.see(Sample { at: 2.0 })
+        // The app was left and returned to between two samples.
+        a.see(Sample { at: 4.0, events: [.AppActivated, .AppActivated] })
+        assert total(a) == 2.0
+        a.see(Sample { at: 5.0, events: [.ScreensSlept, .SessionLeft, .ScreensWoke] })
+        a.see(Sample { at: 7.0 })
+        assert a.status == "Idle · time is not counted"
+        assert total(a) == 2.0
+        a.see(Sample { at: 9.0, events: [.SessionEntered] })
+        a.see(Sample { at: 11.0 })
+        assert total(a) == 4.0
+        assert a.visits.len() == 2
+    }
+}
+
+test "invalid rules are not saved and new exclusions hide earlier visits" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        let a = new_app("mac")
+        a.see(Sample { at: 0.0 })
+        a.see(Sample { at: 2.0 })
+        assert a.visits.len() == 1
+        for wrong in ["https://example.com", "example.com, *.org", " "] {
+            a.never_draft = wrong.clone()
+            a.add_rule(.Never)
+            assert a.rule_error.is_some()
+            assert a.settings.excluded == ""
+            assert a.visits.len() == 1
+        }
+        a.never_draft = "EXAMPLE.com"
+        a.add_rule(.Never)
+        assert a.rule_error.is_none()
+        assert a.settings.excluded == "example.com"
+        assert a.visits.is_empty()
+        assert a.today == Today {}
+        a.see(Sample { at: 3.0 })
+        assert a.status == "Page excluded by your rules"
+    }
+}
+
+test "never record works at once, strikes the visits, and undo brings them back" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory, Desktop.Fake("https://www.example.com/article", 0.0, true, []) } {
+        create_tables()?
+        let a = App.new(Settings { device: "mac", capture_enabled: true }, .None, false, Reader { titles: PrivateTitles { safari: [] } })
+        let now = std.time.wall_ns().to_f64() / 1e9
+        a.tick(0.0, now)
+        a.tick(2.0, now)
+        assert a.observing && a.beat
+        assert a.today == Today { seconds: 2.0, pages: 1 }
+
+        a.update(.NeverRecord { id: a.visits[0].visit.id.clone() })
+        assert a.settings.excluded == "example.com"
+        assert a.striking == .Some("example.com")
+        assert a.visits.len() == 1
+        // The rule holds while the strike is still being drawn.
+        a.tick(4.0, now)
+        assert !a.observing
+        assert a.status == "Page excluded by your rules"
+
+        a.update(.Struck)
+        assert a.visits.is_empty()
+        assert a.today == Today {}
+        assert a.notice is .Some(n) && n.undo == .Some("example.com")
+        a.update(.RemoveRule { list: .Never, domain: "example.com" })
+        assert a.settings.excluded == ""
+        assert a.notice.is_none()
+        assert a.visits.len() == 1
+        assert total(a) == 2.0
+
+        // Without motion there is nothing to wait for.
+        a.calm = true
+        a.update(.NeverRecord { id: a.visits[0].visit.id.clone() })
+        assert a.striking.is_none() && a.visits.is_empty()
+    }
+}
+
+test "today leaves out earlier days and counts a page once" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        let now = std.time.wall_ns().to_f64() / 1e9
+        let seen: [(str, f64); 4] = [(ARTICLE, now), (ARTICLE, now), ("https://example.com/other", now), (ARTICLE, now - 86_400.0 * 2.0)]
+        for i in 0..seen.len() {
+            let (url, at) = seen[i]
+            save_visit(Observation {
+                id: "v$i", device: "mac", url: url.clone(), title: "Synthetic", started_at: at, last_seen_at: at, active_seconds: 10.0
+            })?
+        }
+        let a = new_app("mac")
+        a.refresh()
+        assert a.visits.len() == 4
+        assert a.today == Today { seconds: 30.0, pages: 2 }
+    }
+}
+
+test "the searched text is found in any letter case" {
+    assert find_ignoring_case("Żółw and Zebra", "zebra") == .Some(12)
+    assert find_ignoring_case("Zebra", "zebras").is_none()
+    assert find_ignoring_case("Zebra", "").is_none()
+}
+
+test "durations read like the Swift app" {
+    assert duration(24.68) == "25s"
+    assert duration(420.0) == "7m"
+    assert duration(185.0) == "3m 5s"
+    assert duration(7_500.0) == "2h 5m"
+}
+
+/// The app on screen and the messages its controls sent.
+priv struct Screen { app: App, sent: Vec<Msg> = [] }
+
+priv fn draw_screen(s: Screen, mut v: ui.View<Msg>) { draw(s.app, mut v) }
+
+priv fn collect(mut s: Screen, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.sent.push(move msg)
+    cmds
+}
+
+/// Clicks the middle of an element, as a pointer would, and returns what it sent.
+priv fn click(mut s: Screen, id: ui.Id) -> Vec<Msg> {
+    let w = ui.Scene.open<Msg>(512, 1060.0, 900.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_screen)
+    let .Some(r) = w.rect_of(id) else { return [] }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    w.input_with(mut s, .Down { x, y }, draw_screen, collect)
+    w.input_with(mut s, .Up { x, y }, draw_screen, collect)
+    let sent = s.sent.clone()
+    s.sent.clear()
+    sent
+}
+
+test "clicks send the message of the control under the pointer" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        save_demo_visits(1_000_000.0)?
+        let app = App.new(Settings { device: "demo-mac" }, .None, false, Reader { titles: PrivateTitles { safari: [] } })
+        app.refresh()
+        app.notify("Synthetic notice")
+        let s = Screen { app: move app }
+        let page = ui.key("root").child("page")
+        let more = page.child("history").child("visits").child("demo-1").child("more")
+        assert click(mut s, more.child("open")) == [.OpenVisit { id: "demo-1" }]
+        assert click(mut s, more.child("copying").child("copy")) == [.CopyVisit { id: "demo-1" }]
+        assert click(mut s, more.child("never")) == [.NeverRecord { id: "demo-1" }]
+        assert click(mut s, page.child("notice").child("ok")) == [.DismissNotice]
+        assert click(mut s, page.child("top").child("record").child("capture")) == [.ToggleCapture]
+        assert click(mut s, tab_id(.Capture)) == [.Open { panel: .Capture }]
+
+        s.app.panel = .Capture
+        s.app.settings.excluded = "example.org"
+        s.app.notice = .Some(Notice { text: "Synthetic", undo: .Some("example.org") })
+        let sheet = page.child("privacy")
+        assert click(mut s, sheet.child("access").child("grant")) == [.AskForTrust]
+        assert click(mut s, sheet.child("never").child("add").child("save")) == [.AddRule { list: .Never }]
+        assert click(mut s, sheet.child("only").child("add").child("save")) == [.AddRule { list: .Only }]
+        let gone: Msg = .RemoveRule { list: .Never, domain: "example.org" }
+        assert click(mut s, sheet.child("never").child("example.org").child("remove")) == [gone.clone()]
+        assert click(mut s, page.child("notice").child("undo")) == [gone]
+        s.app.demo = true
+        assert click(mut s, page.child("top").child("record").child("capture")).is_empty()
+    }
+}
+
+test "a long list scrolls to its end, where more visits can be loaded" {
+    provide { std.sys.Host, CF, sql.sqlite.Memory, Desktop.Fake(ARTICLE, 0.0, true, []) } {
+        create_tables()?
+        for i in 0..PAGE_SIZE + 5 {
+            let at = 1_000_000.0 - i.to_f64()
+            save_visit(Observation {
+                id: "v$i", device: "mac", url: "https://example.com/$i", title: "Synthetic $i"
+                started_at: at, last_seen_at: at, active_seconds: 10.0
+            })?
+        }
+        let app = new_app("mac")
+        app.refresh()
+        assert app.has_more && app.visits.len() == PAGE_SIZE
+        let s = Screen { app: move app }
+        let w = ui.Scene.open<Msg>(4096, 900.0, 760.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_screen)
+        w.input_with(mut s, .Wheel { x: 300.0, y: 500.0, dy: 100_000.0 }, draw_screen, collect)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_screen)
+        let load = ui.key("root").child("page").child("history").child("visits").child("load")
+        assert w.rect_of(load) is .Some(r) && r.y > 400.0 && r.y + r.h <= 760.0
+        s.app.update(.LoadMore)
+        assert !s.app.has_more && s.app.visits.len() == PAGE_SIZE + 5
+    }
+}

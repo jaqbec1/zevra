@@ -1,0 +1,100 @@
+/// Splits and rebuilds web addresses the way Foundation's `URLComponents` does, so both apps
+/// store the same text for the same page.
+namespace zevra
+
+pub struct UrlParts {
+    pub scheme: str
+    pub host: str
+    pub path: str
+    pub query: Option<str>
+}
+
+/// `.None` for anything but http(s), and for addresses with credentials or a port number.
+pub fn UrlParts.parse(raw: str) -> Option<UrlParts> {
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        // Browsers publish escaped addresses. Anything else is not one.
+        if c <= ' ' || c >= 0x7f || c == '"' || c == '<' || c == '>' || c == '\\' || c == '^'
+            || c == '`' || c == '{' || c == '|' || c == '}' { return .None }
+    }
+    let colon = index_of(raw, ":")?
+    let scheme = std.text.lower(raw[..colon].clone())
+    if scheme != "http" && scheme != "https" { return .None }
+    let rest = raw[colon + 1..].clone()
+    if !rest.starts_with("//") { return .None }
+    rest = rest[2..].clone()
+    if index_of(rest, "#") is .Some(at) { rest = rest[..at].clone() }
+    let query: Option<str> = .None
+    if index_of(rest, "?") is .Some(at) {
+        query = .Some(rest[at + 1..].clone())
+        rest = rest[..at].clone()
+    }
+    let slash = index_of(rest, "/") ?? rest.len()
+    let host = rest[..slash].clone()
+    // An empty port means the default one.
+    if host.ends_with(":") { host = host[..host.len() - 1].clone() }
+    if host.contains("@") || host.contains(":") || host.contains("[") { return .None }
+    .Some(UrlParts { scheme, host, path: rest[slash..].clone(), query })
+}
+
+priv fn index_of(s: str, what: str) -> Option<u64> { (try s.find(what)).ok() }
+
+priv struct QueryItem { name: str, value: Option<str> }
+
+/// Drops tracking parameters and sorts the rest. Includes the leading `?` when anything is left.
+priv fn normalized_query(query: str) -> Option<str> {
+    if query.is_empty() { return .Some("") }
+    let items: Vec<QueryItem> = []
+    for part in query.split("&") {
+        let item = if index_of(part, "=") is .Some(at) {
+            QueryItem {
+                name: percent_decoded(part[..at])?
+                value: .Some(percent_decoded(part[at + 1..])?)
+            }
+        } else {
+            QueryItem { name: percent_decoded(part)?, value: .None }
+        }
+        if !is_tracking(std.text.lower(item.name)) { items.push(item) }
+    }
+    if items.is_empty() { return .Some("") }
+    items.sort_by { a, b =>
+        if a.name == b.name { (a.value ?? "").cmp(b.value ?? "") } else { a.name.cmp(b.name) }
+    }
+    let out = ""
+    for i in 0..items.len() {
+        out.push(if i == 0 { "?" } else { "&" })
+        push_query_text(mut out, items[i].name)
+        if items[i].value is .Some(value) {
+            out.push("=")
+            push_query_text(mut out, value)
+        }
+    }
+    .Some(out)
+}
+
+priv fn is_tracking(name: str) -> bool {
+    name.starts_with("utm_") || name == "fbclid" || name == "gclid" || name == "ref"
+}
+
+priv const HEX: str = "0123456789ABCDEF"
+
+/// Escapes everything outside RFC 3986 query characters, and the `&` and `=` separators.
+priv fn push_query_text(mut out: str, text: str) {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let plain = is_lower(c) || (c >= 'A' && c <= 'Z') || is_digit(c) || match c {
+            '-' | '.' | '_' | '~' | '!' | '$' | '\'' | '(' | ')' | '*' | '+' | ',' | ';' | ':'
+                | '@' | '/' | '?' => true
+            _ => false
+        }
+        if plain {
+            out.push(text[i..i + 1])
+        } else {
+            let hi = (c >> 4).to_u64()
+            let lo = (c & 15).to_u64()
+            out.push("%")
+            out.push(HEX[hi..hi + 1])
+            out.push(HEX[lo..lo + 1])
+        }
+    }
+}

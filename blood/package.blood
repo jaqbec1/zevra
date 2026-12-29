@@ -1,0 +1,29 @@
+Package {
+    name: "zevra"
+    version: "0.4.0"
+    toolchain: "0.0.26"
+    entry: "zevra.main"
+    deps: [
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    grants: [
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "AX*", "CF*", "CGEventSourceSecondsSinceLastEventType",
+            "pipe", "poll", "read", "write", "_Block_copy",
+            "NSWorkspace", "sharedWorkspace", "frontmostApplication", "notificationCenter",
+            "processIdentifier", "bundleURL", "localizedName", "openURL:", "accessibilityDisplayShouldReduceMotion",
+            "NSPasteboard", "generalPasteboard", "clearContents", "setString:forType:",
+            "addObserverForName:object:queue:usingBlock:",
+        ]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "CoreFoundation"] }
+    }
+}

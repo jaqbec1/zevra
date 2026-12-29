@@ -1,0 +1,52 @@
+namespace zevra
+
+test "recognizes Chromium private windows in any language" {
+    provide { std.sys.Host, CF } {
+        let t = PrivateTitles.load([])
+        let chrome = "Google Chrome"
+        for title in [
+            "Example - Google Chrome (Incognito)", "Example - Google Chrome (anonym)",
+            "Example - Google Chrome（シークレット モード）",
+        ] { assert t.is_private(title, .Chromium, chrome) }
+        for title in [
+            "Example - Google Chrome", "Example - Google Chrome - Kuba (Work)",
+            "Review - Google Chrome (beta) - Google Chrome", "What is private browsing? (Incognito)",
+        ] { assert !t.is_private(title, .Chromium, chrome) }
+    }
+}
+
+priv fn strings(format: str) -> str {
+    "<plist version=\"1.0\"><dict><key>%@, Private Browsing</key><string>$format</string></dict></plist>"
+}
+
+test "recognizes Safari private windows from system translations" {
+    provide { std.sys.Host, CF } {
+        let dir = std.r#test.TempDir.with_prefix("zevra-titles")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for (language, format) in [
+            ("pl", "%@, przeglądanie prywatne"), ("th", "ส่วนตัว%[tt]@"), ("ar", "\u{200F}%@، التصفح الخاص"),
+        ] {
+            let folder = dir.join("$language.lproj")?
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.write_text("$folder/Localizable.strings", strings(format))?
+        }
+        std.sys.write_text(dir.join("Localizable.loctable")?, """
+            <plist version="1.0"><dict><key>ja</key><dict><key>%@, Private Browsing</key>
+            <string>%@、プライベートブラウズ</string></dict></dict></plist>
+            """)?
+        let t = PrivateTitles.load([dir.path().clone()])
+        for title in [
+            "Example, przeglądanie prywatne", "ส่วนตัวExample", "\u{200F}Example، التصفح الخاص",
+            "Example、プライベートブラウズ", "Example, Private Browsing",
+        ] { assert t.is_private(title, .WebKit, "Safari") }
+        assert !t.is_private("Personal - Example", .WebKit, "Safari")
+        assert !t.is_private("Private Browsing explained", .WebKit, "Safari")
+    }
+}
+
+test "search text ignores case and diacritics" {
+    provide { CF } {
+        assert folded("CAFÉ Zażółć") == folded("cafe zazołc")
+        assert folded("plain") == "plain"
+    }
+}

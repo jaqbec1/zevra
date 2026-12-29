@@ -1,0 +1,191 @@
+/// What the app needs from macOS, as one service that tests can replace.
+namespace zevra
+
+@derive(Eq, Show)
+pub enum Reading {
+    Found { page: Page, browser: str }
+    Unavailable { reason: str }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DesktopEvent {
+    SystemSlept, SystemWoke, ScreensSlept, ScreensWoke, SessionLeft, SessionEntered, AppActivated
+}
+
+pub service Desktop {
+    /// Whether the user granted Accessibility access.
+    fn trusted() -> bool
+    /// Shows the system prompt for Accessibility access.
+    fn ask_for_trust()
+    /// Seconds since the last keyboard, mouse or trackpad input.
+    fn idle_seconds() -> f64
+    fn read_page(policy: Policy, mut reader: Reader) -> Reading
+    /// Events since the previous call, oldest first.
+    fn events() -> Vec<DesktopEvent>
+    fn open_url(url: str) -> bool
+    fn copy_text(text: str) -> bool
+    /// Whether "Reduce motion" is on in System Settings.
+    fn prefers_calm() -> bool
+}
+
+priv extern service AX {
+    fn trusted() -> u8 = "AXIsProcessTrusted"
+    fn trusted_with(options: Option<Ref>) -> u8 = "AXIsProcessTrustedWithOptions"
+    fn application(pid: i32) -> Option<Ref> = "AXUIElementCreateApplication"
+    fn set_timeout(element: Ref, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout"
+    fn copy_value(element: Ref, attribute: Ref, mut out: u64) -> i32 = "AXUIElementCopyAttributeValue"
+}
+
+priv extern service Cocoa {
+    @objc_class("NSWorkspace") fn workspace_class() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn shared(c: objc.ObjcClass) -> Option<Ref>
+    @objc("frontmostApplication") fn frontmost(workspace: Ref) -> Option<Ref>
+    @objc("notificationCenter") fn center(workspace: Ref) -> Option<Ref>
+    @objc("processIdentifier") fn pid(app: Ref) -> i32
+    @objc("bundleURL") fn bundle_url(app: Ref) -> Option<Ref>
+    @objc("localizedName") fn name(app: Ref) -> Option<Ref>
+    @objc("accessibilityDisplayShouldReduceMotion") fn calm(workspace: Ref) -> bool
+    @objc("openURL:") fn open(workspace: Ref, url: Ref) -> bool
+    @objc_class("NSPasteboard") fn pasteboard_class() -> objc.ObjcClass
+    @objc("generalPasteboard") fn pasteboard(c: objc.ObjcClass) -> Option<Ref>
+    @objc("clearContents") fn clear(pasteboard: Ref) -> i64
+    @objc("setString:forType:") fn put(pasteboard: Ref, text: Ref, kind: Ref) -> bool
+    @objc("addObserverForName:object:queue:usingBlock:")
+    fn observe(center: Ref, name: Ref, object: Option<Ref>, queue: Option<Ref>, block: objc.ObjcBlock<fn(Option<Ref>) -> ()>) -> Option<Ref>
+    @objc_block("repeatable") fn block(f: Option<Ref> -> ()) -> objc.ObjcBlock<fn(Option<Ref>) -> ()>
+    fn idle(state: i32, event: u32) -> f64 = "CGEventSourceSecondsSinceLastEventType"
+}
+
+@derive(Copy)
+@repr(C)
+priv struct PollFd { fd: i32, events: i16, revents: i16 = 0 }
+
+priv extern service Pipe {
+    fn open(@ptr mut ends: [i32]) -> i32 = "pipe"
+    fn ready(mut p: PollFd, n: u32, timeout_ms: i32) -> i32 = "poll"
+    fn read(fd: i32, mut into: [u8]) -> i64 = "read"
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+}
+
+/// Everything `Desktop.Live` stands on.
+pub bundle MacFrameworks = {
+    CF, AX, Cocoa, Pipe, objc.Runtime, objc.DarwinAutoreleasePool, objc.BlockSys, objc.DarwinBlockRuntime
+}
+
+priv const COMBINED_SESSION: i32 = 0
+/// `kCGAnyInputEventType`. Zero would be one specific event, not all input.
+priv const ANY_INPUT: u32 = 0xFFFF_FFFF
+priv const POLLIN: i16 = 1
+
+priv const NOTIFICATIONS: [(str, DesktopEvent); 7] = [
+    ("NSWorkspaceWillSleepNotification", .SystemSlept),
+    ("NSWorkspaceDidWakeNotification", .SystemWoke),
+    ("NSWorkspaceScreensDidSleepNotification", .ScreensSlept),
+    ("NSWorkspaceScreensDidWakeNotification", .ScreensWoke),
+    ("NSWorkspaceSessionDidResignActiveNotification", .SessionLeft),
+    ("NSWorkspaceSessionDidBecomeActiveNotification", .SessionEntered),
+    ("NSWorkspaceDidActivateApplicationNotification", .AppActivated),
+]
+
+pub layer Desktop.Live: Desktop needs { MacFrameworks, std.sys.Fs, std.sys.Clock } {
+    let events_fd: i32 = observe_workspace()
+
+    fn trusted() -> bool { AX.trusted() != 0 }
+
+    fn ask_for_trust() {
+        let k = Keep {}
+        defer k.release_all()
+        let options = k.plist(std.bytes.of_str(
+            "<plist version=\"1.0\"><dict><key>AXTrustedCheckOptionPrompt</key><true/></dict></plist>"
+        ))
+        let _ = AX.trusted_with(options)
+    }
+
+    fn idle_seconds() -> f64 { Cocoa.idle(COMBINED_SESSION, ANY_INPUT) }
+
+    fn read_page(policy: Policy, mut reader: Reader) -> Reading {
+        objc.with_autorelease_pool() {
+            let k = Keep {}
+            defer k.release_all()
+            read_front_page(policy, mut reader, mut k)
+        }
+    }
+
+    fn events() -> Vec<DesktopEvent> { read_events(events_fd) }
+
+    fn open_url(url: str) -> bool {
+        objc.with_autorelease_pool() {
+            let k = Keep {}
+            defer k.release_all()
+            open_in_browser(url, mut k) ?? false
+        }
+    }
+
+    fn copy_text(text: str) -> bool {
+        objc.with_autorelease_pool() {
+            let k = Keep {}
+            defer k.release_all()
+            copy_to_pasteboard(text, mut k) ?? false
+        }
+    }
+
+    fn prefers_calm() -> bool {
+        match workspace() { .Some(shared) => Cocoa.calm(shared), .None => false }
+    }
+}
+
+priv fn copy_to_pasteboard(text: str, mut k: Keep) -> Option<bool> needs { CF, Cocoa } {
+    let board = Cocoa.pasteboard(Cocoa.pasteboard_class())?
+    let value = k.string(text)?
+    let kind = k.string("public.utf8-plain-text")?
+    let _ = Cocoa.clear(board)
+    .Some(Cocoa.put(board, value, kind))
+}
+
+priv fn open_in_browser(url: str, mut k: Keep) -> Option<bool> needs { CF, Cocoa } {
+    let text = k.string(url)?
+    let target = k.add(CF.url_new(.None, text, .None))?
+    .Some(Cocoa.open(workspace()?, target))
+}
+
+priv fn workspace() -> Option<Ref> needs { Cocoa } { Cocoa.shared(Cocoa.workspace_class()) }
+
+/// Blocks cannot hold changing state, so each notification writes its index to a pipe.
+/// Observers stay registered until the app exits. Returns -1 when they could not be added.
+priv fn observe_workspace() -> i32
+    needs { CF, Cocoa, Pipe, objc.AutoreleasePool, objc.BlockSys, objc.BlockRuntime } {
+    let ends: Vec<i32> = [-1, -1]
+    if Pipe.open(mut ends) != 0 { return -1 }
+    let to = ends[1]
+    objc.with_autorelease_pool() {
+        let k = Keep {}
+        defer k.release_all()
+        let shared = workspace() ?? return -1
+        let center = Cocoa.center(shared) ?? return -1
+        for i in 0..NOTIFICATIONS.len() {
+            let name = k.string(NOTIFICATIONS[i].0) ?? return -1
+            let tag = i.to_u8()
+            let block = Cocoa.block() { _ => let _ = Pipe.write(to, [tag]) }
+            let _ = Cocoa.observe(center, name, .None, .None, block)
+            objc.block_release(move block)
+        }
+        ends[0]
+    }
+}
+
+priv fn read_events(fd: i32) -> Vec<DesktopEvent> needs { Pipe } {
+    let out: Vec<DesktopEvent> = []
+    if fd < 0 { return out }
+    let buffer: [u8; 64] = [0; 64]
+    loop {
+        let p = PollFd { fd, events: POLLIN }
+        if Pipe.ready(mut p, 1, 0) <= 0 { break }
+        let n = Pipe.read(fd, mut buffer)
+        if n <= 0 { break }
+        for i in 0..n.to_u64() {
+            let tag = buffer[i].to_u64()
+            if tag < NOTIFICATIONS.len() { out.push(NOTIFICATIONS[tag].1) }
+        }
+    }
+    out
+}
