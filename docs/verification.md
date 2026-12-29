@@ -181,3 +181,10 @@ The idea assessment and plan checks were performed in this session using the sup
 - An address with a raw character such as `[` had its existing escapes encoded again: `?p[]=%26` was stored as `?p%5B%5D=%2526`. Raw characters are now escaped before parsing. The path had the same fault.
 - On 16,696 synthetic addresses the old and new rules accept and refuse the same ones. 127 are stored differently, all with a raw character.
 - `sh macos/check.sh` passed: strict formatting, 48 native tests and the Xcode build. Addresses saved before the fix are not rewritten.
+
+### 2026-12-29 - 0.4.1 release build
+
+- 0.4.1 (7) contains only the address fix above.
+- `sh macos/check.sh` passed with 48 native tests, strict formatting and the Xcode build. `bun run check` passed with 44 tests. Neither called an AI provider.
+- The universal Release build has CloudKit disabled and is signed with the same Developer ID team and bundle ID as 0.4.0. Apple accepted notarization `ac592ff9-714a-4152-aa6d-53d94395122c`. Stapling, strict signature validation and Gatekeeper assessment passed.
+- Live capture was not retested with this build. Intel execution and macOS 14 remain untested.
