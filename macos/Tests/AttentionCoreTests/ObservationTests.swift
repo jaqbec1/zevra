@@ -72,6 +72,25 @@ import Testing
   }
 }
 
+@Test func rawCharactersDoNotEscapeTheRestOfTheAddressTwice() {
+  let policy = CapturePolicy(enabled: true)
+  for (raw, expected) in [
+    ("https://example.com/a?p[]=%26", "https://example.com/a?p%5B%5D=%26"),
+    ("https://example.com/a?p%5B%5D=%26", "https://example.com/a?p%5B%5D=%26"),
+    (
+      "https://example.com/a?p[]=1&q=%C4%85",
+      "https://example.com/a?p%5B%5D=1&q=%C4%85"
+    ),
+    ("https://example.com/a[1]/b%2Fc", "https://example.com/a%5B1%5D/b%2Fc"),
+    ("https://example.com/ą%20b?q=ą%26", "https://example.com/%C4%85%20b?q=%C4%85%26"),
+    ("https://example.com/a%2526?q=%2526", "https://example.com/a%2526?q=%2526"),
+    ("https://example.com?p[]=%26#[%26]", "https://example.com?p%5B%5D=%26"),
+  ] {
+    #expect(policy.acceptedURL(raw) == expected)
+    #expect(policy.acceptedURL(expected) == expected)
+  }
+}
+
 @Test func emptyAllowedListUsesExclusionsWhileExplicitListsRestrictCapture() {
   let policy = CapturePolicy(enabled: true, excludedDomains: ["private.example.com"])
   #expect(policy.acceptedURL("https://example.com/article") != nil)
