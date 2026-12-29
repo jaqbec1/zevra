@@ -22,7 +22,7 @@ priv fn mono(size: f32) -> ui.Font { ui.Font.sized(size, ui.FACE_MONO) }
 
 /// Text styles and the usable width.
 @derive(Copy)
-priv struct Look { body: ui.StyleId, dim: ui.StyleId, small: ui.StyleId, hot: ui.StyleId, action: ui.StyleId, strong: ui.StyleId, width: f32 }
+priv struct Look { body: ui.StyleId, dim: ui.StyleId, small: ui.StyleId, fresh: ui.StyleId, live: ui.StyleId, action: ui.StyleId, strong: ui.StyleId, width: f32 }
 
 priv fn text_style(size: f32, color: ui.Color) -> ui.Style { ui.Style { font: mono(size), color: .Some(color) } }
 
@@ -39,9 +39,10 @@ priv fn Look.new(mut v: ui.View<Msg>) -> Look {
         body: v.style(text_style(13.0, white()))
         dim: v.style(text_style(13.0, dim()))
         small: v.style(text_style(11.5, faint()))
-        hot: v.style(text_style(13.0, hot()))
-        action: v.style(press_style(faint(), hot()))
-        strong: v.style(press_style(hot(), white()))
+        fresh: v.style(text_style(13.0, fresh()))
+        live: v.style(text_style(13.0, live()))
+        action: v.style(press_style(faint(), fresh()))
+        strong: v.style(press_style(fresh(), white()))
         width: std.num.min(v.width(), WIDEST) - 2.0 * EDGE
     }
 }
@@ -77,11 +78,11 @@ priv fn masthead(a: App, look: Look, mut v: ui.View<Msg>) {
     v.row("today", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         let shown = v.spring("today", if a.entered { 1.0 } else { 0.0 }, motion.REFLOW)
         v.text("you", "today you spent", look.body)
-        tape(mut v, "time", std.text.upper(duration(a.today.seconds)), 3, shown)
+        tape(mut v, "time", std.text.upper(duration(a.today.seconds)), bruise(), 3, shown)
         v.text("on", "on", look.body)
         let n = a.today.pages
         v.row("end", ui.Box { w: .Hug, align: .Center }) { mut v =>
-            tape(mut v, "pages", if n == 1 { "1 PAGE" } else { "$n PAGES" }, 7, shown)
+            tape(mut v, "pages", if n == 1 { "1 PAGE" } else { "$n PAGES" }, bruise(), 7, shown)
             v.text("stop", ".", look.body)
         }
     }
@@ -101,7 +102,7 @@ priv fn capture_switch(a: App, look: Look, mut v: ui.View<Msg>) {
         light(mut v, a.observing, if a.beat { flip } else { 1.0 - flip })
         let state = if a.storage_failed { "stopped" } else if !a.capturing() { "paused" }
             else if a.observing { "recording" } else { "waiting" }
-        v.text("state", state, if a.observing { look.hot } else { look.dim })
+        v.text("state", state, if a.observing { look.live } else { look.dim })
         if a.storage_failed { return }
         v.text("slash", "/", look.dim)
         v.button_styled("capture", if a.capturing() { "pause" } else { "resume" }, look.action, .ToggleCapture)
@@ -208,11 +209,11 @@ priv fn visit_row(row: VisitRowView, a: App, longest: f64, look: Look, mut v: ui
             v.stack("title", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 22.0 } }) { mut v =>
                 title(if o.title.is_empty() { "Untitled page" } else { o.title }, a.search.trim(), wide, look, mut v)
                 let cover = v.spring("strike", if struck { 1.0 } else { 0.0 }, motion.REFLOW)
-                tape_strip(mut v, wide, 22.0, seed + 30, cover)
+                tape_strip(mut v, bone(), wide, 22.0, seed + 30, cover)
             }
             let full = (o.active_seconds / longest).to_f32() * BAR
-            bar(mut v, v.spring("bar", if a.entered { full } else { 0.0 }, motion.DRIFT), seed)
-            let time = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MONO, .Right), color: .Some(hot()) })
+            bar(mut v, rgb(aged(row.age_days)), v.spring("bar", if a.entered { full } else { 0.0 }, motion.DRIFT), seed)
+            let time = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MONO, .Right), color: .Some(white()) })
             v.text_box("time", duration(o.active_seconds), .Fixed { pt: TIME }, .Hug, time)
         }
         v.row("more", ui.Box { gap: 16.0, align: .Center }) { mut v =>
@@ -225,7 +226,7 @@ priv fn visit_row(row: VisitRowView, a: App, longest: f64, look: Look, mut v: ui
             v.row("copying", ui.Box { w: .Fixed { pt: 62.0 }, h: .Fixed { pt: 22.0 }, justify: .End, align: .Center }) { mut v =>
                 let copied = a.copied == .Some(o.id.clone())
                 let shown = v.spring("copied", if copied { 1.0 } else { 0.0 }, motion.REFLOW)
-                if copied { tape(mut v, "done", "copied", 11, shown) } else {
+                if copied { tape(mut v, "done", "copied", bruise(), 11, shown) } else {
                     v.button_styled("copy", "copy", look.action, .CopyVisit { id: o.id.clone() })
                 }
             }
@@ -235,7 +236,7 @@ priv fn visit_row(row: VisitRowView, a: App, longest: f64, look: Look, mut v: ui
     }
 }
 
-/// One line, with the searched text in red.
+/// One line, with the searched text in lime.
 priv fn title(text: str, query: str, width: f32, look: Look, mut v: ui.View<Msg>) {
     let line = fitted(text, width, 13.0, mut v)
     v.row("line", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("text", line, look.body) }
@@ -244,7 +245,7 @@ priv fn title(text: str, query: str, width: f32, look: Look, mut v: ui.View<Msg>
     let found = line[from..from + query.len()]
     let over = v.style(ui.Style { bg: .Some(paper()) })
     v.row("match", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.row("over", ui.Box { w: .Hug, style: over }) { mut v => v.text("found", found, look.hot) }
+        v.row("over", ui.Box { w: .Hug, style: over }) { mut v => v.text("found", found, look.fresh) }
     }
 }
 
@@ -331,7 +332,7 @@ priv fn rule_list(a: App, list: RuleList, hint: str, draft: str, look: Look, mut
     for domain in a.rules(list) {
         let moves = v.style(ui.Style { animate: true, fade_enter: true })
         v.row(domain, ui.Box { align: .Center, style: moves }) { mut v =>
-            tape(mut v, "domain", domain, seed_of(domain), 1.0)
+            tape(mut v, "domain", domain, match list { .Never => bone(), .Only => bruise() }, seed_of(domain), 1.0)
             v.space()
             v.button_styled("remove", "remove", look.strong, .RemoveRule { list, domain: domain.clone() })
         }
@@ -341,7 +342,7 @@ priv fn rule_list(a: App, list: RuleList, hint: str, draft: str, look: Look, mut
         v.on_key(.Enter, ui.Mods {}, .AddRule { list })
         v.button_styled("save", "add", look.strong, .AddRule { list })
     }
-    if a.rule_error is .Some((where_, why)) && where_ == list { v.text_box("error", why, .Fill, .Hug, look.hot) }
+    if a.rule_error is .Some((where_, why)) && where_ == list { v.text_box("error", why, .Fill, .Hug, look.body) }
 }
 
 priv fn about(a: App, look: Look, mut v: ui.View<Msg>) {

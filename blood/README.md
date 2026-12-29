@@ -39,6 +39,13 @@ The window follows `design/motion.html`, an interactive mock with sample data. `
 colors and shapes, `view.blood` the layout. Motion uses the toolkit's own springs and stops when
 "Reduce motion" is on in System Settings.
 
+Blood apps share a black and red look. This one is the green of a healing bruise, a trace that fades:
+
+- Olive marks the app itself and time. Lime marks links, search matches and a visit that is happening now.
+- A bar changes with the age of its visit, from lime through olive and mustard to brown after 30 days. The
+  date stays next to it, so color is never the only sign. Ages are read again whenever the list is.
+- Red means only that recording is happening now. Pale tape covers what is never recorded.
+
 Different from the mock:
 
 - No library and suggestions tabs, because those features are not ported.
@@ -62,7 +69,7 @@ that started before midnight counts in full.
 
 Checked on 29 December 2026, macOS 27:
 
-- `blood test`: 28 of 28 pass, on synthetic data. The tests cover the rules, active time, storage,
+- `blood test`: 29 of 29 pass, on synthetic data. The tests cover the rules, active time, storage,
   a fake Mac driving the whole capture loop, clicks in the window, "never record" with undo, and
   scrolling a long list.
 - In the real window, on sample and synthetic data: entrance, search with `/` and Escape, "never record" and
@@ -74,6 +81,8 @@ Checked on 29 December 2026, macOS 27:
     `utm_source` and the fragment were removed from its address.
   - With Zevra in front no time was added, and returning to Chrome started a new visit.
   - One visit was split in two when another program came to the front for a moment. Swift also ends a visit then.
+- The green palette was looked at in the real window on sample data only: bars of every age, the strike,
+  a rule, and the light in a scratch build that pretends to record. The recording above used the red palette.
 - The "copied" mark was seen only in a scratch build that pretends to record.
 - `parity/compare.sh`: 16,688 synthetic addresses, 2,140 accepted by Swift, no unexplained difference.
   The port refuses 54 of them because of the host name difference above.

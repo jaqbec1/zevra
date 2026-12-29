@@ -49,10 +49,11 @@ pub struct Today {
     pub pages: u64 = 0
 }
 
-/// A visit with its last-seen time already written out in the local time zone.
+/// A visit with its last-seen time already written out in the local time zone, and its age when it was read.
 pub struct VisitRowView {
     pub visit: Observation
     pub seen: str
+    pub age_days: f64
 }
 
 pub struct App {
@@ -93,6 +94,7 @@ pub struct App {
 }
 
 pub const PAGE_SIZE: u64 = 100
+priv const DAY: f64 = 86_400.0
 
 pub fn App.new(settings: Settings, settings_path: Option<str>, demo: bool, move reader: Reader) -> App {
     let app = App {
@@ -301,11 +303,14 @@ pub fn App.refresh(mut a: App) needs { sql.Db, CF, std.sys.Clock } {
         return
     }
     a.has_more = visits.len() > a.limit
+    let now = unix_seconds()
     for visit in move visits {
         if a.visits.len() == a.limit { break }
-        a.visits.push(VisitRowView { seen: local_time(visit.last_seen_at), visit: move visit })
+        a.visits.push(VisitRowView {
+            seen: local_time(visit.last_seen_at), age_days: (now - visit.last_seen_at) / DAY, visit: move visit
+        })
     }
-    a.sum_up_today(unix_seconds())
+    a.sum_up_today(now)
 }
 
 /// A visit belongs to the day it was last seen.
@@ -355,17 +360,23 @@ priv fn App.site(a: App, id: str) -> Option<str> {
 
 /// Fictional visits from two Macs for `--demo`.
 pub fn save_demo_visits(now: f64) needs { sql.Db } fails { sql.Error } {
-    let demo: [(str, str, f64, str); 3] = [
-        ("Designing software that stays out of your way", "https://example.com/quiet-software", 420.0, "demo-mac"),
-        ("A field guide to attention", "https://example.org/attention", 185.0, "second-demo-mac"),
-        ("Notes on local-first applications", "https://example.net/local-first", 92.0, "demo-mac"),
+    // The last value is the age in days.
+    let demo: [(str, str, f64, str, f64); 7] = [
+        ("Designing software that stays out of your way", "https://example.com/quiet-software", 420.0, "demo-mac", 0.0),
+        ("A field guide to attention", "https://example.org/attention", 185.0, "second-demo-mac", 0.007),
+        ("Notes on local-first applications", "https://example.net/local-first", 92.0, "demo-mac", 0.014),
+        ("How long is a short break?", "https://blog.example.org/breaks", 310.0, "demo-mac", 1.0),
+        ("A zebra never repeats its stripes", "https://example.com/stripes", 240.0, "demo-mac", 4.0),
+        ("Measuring time without guilt", "https://example.net/time", 365.0, "second-demo-mac", 9.0),
+        ("The quiet case for fewer tabs", "https://example.org/tabs", 150.0, "demo-mac", 32.0),
     ]
     for i in 0..demo.len() {
-        let (title, url, seconds, device) = demo[i]
+        let (title, url, seconds, device, age) = demo[i]
+        let seen = now - age * DAY
         save_visit(Observation {
             id: "demo-$i", device: device.clone(), url: url.clone(), title: title.clone()
-            started_at: now - (i + 1).to_f64() * 600.0
-            last_seen_at: now - i.to_f64() * 600.0
+            started_at: seen - seconds
+            last_seen_at: seen
             active_seconds: seconds
         })?
     }

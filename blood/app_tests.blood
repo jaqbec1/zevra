@@ -182,6 +182,26 @@ test "the searched text is found in any letter case" {
     assert find_ignoring_case("Zebra", "").is_none()
 }
 
+test "a bar keeps its color for the visit's age, from lime to brown" {
+    assert aged(0.0) == 0xc5e02b
+    // The clock of another Mac may be ahead.
+    assert aged(-3.0) == 0xc5e02b
+    assert aged(4.0) == 0x938916
+    assert aged(30.0) == 0x705d2d && aged(4_000.0) == 0x705d2d
+    // Halfway between two entries.
+    assert aged(1.0) == 0xa3b00f
+    provide { std.sys.Host, CF, sql.sqlite.Memory } {
+        create_tables()?
+        save_demo_visits(unix_seconds())?
+        let a = new_app("viewer")
+        a.settings.allowed = ""
+        a.policy = a.settings.policy()
+        a.refresh()
+        assert a.visits.len() == 7
+        assert a.visits[0].age_days < 0.01 && a.visits[6].age_days > 31.9 && a.visits[6].age_days < 32.1
+    }
+}
+
 test "durations read like the Swift app" {
     assert duration(24.68) == "25s"
     assert duration(420.0) == "7m"

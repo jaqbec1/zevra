@@ -3,15 +3,15 @@
 <title>Zevra motion mock</title>
 <style>
 *{box-sizing:border-box;margin:0}
-:root{--ink:#f2f2f2;--dim:#a19d99;--faint:#8d8884;--bg:#0a0a0a;--panel:#131211;--line:#45413e;--blood:#dc1f3a;--hot:#ff4258;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+:root{--ink:#f0eee6;--dim:#a19d99;--faint:#8d8884;--bg:#0c0c09;--panel:#131211;--line:#45413e;--bruise:#859c14;--fresh:#c5e02b;--live:#ff4258;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
 body{font:13px/1.6 var(--mono);max-width:900px;margin:0 auto}
 button,input{font:inherit;color:inherit;background:none;border:0;padding:0}button{cursor:pointer}
-:focus-visible{outline:2px solid var(--hot);outline-offset:3px}
+:focus-visible{outline:2px solid var(--fresh);outline-offset:3px}
 .app{background:var(--bg);color:var(--ink);border-radius:12px;border:1px solid #262422;padding:18px 24px 14px;position:relative;overflow:hidden;min-height:640px;display:flex;flex-direction:column}
 .lights{display:flex;gap:8px;margin-bottom:22px}.lights i{width:11px;height:11px;border-radius:50%;background:#34312f}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
 #logo{display:block;width:184px;height:46px;overflow:visible;flex:none}
-#rec{display:flex;align-items:center;gap:9px;min-height:28px;color:var(--hot)}#rec em{font-style:normal;color:var(--dim)}#rec:hover em{color:var(--ink)}
+#rec{display:flex;align-items:center;gap:9px;min-height:28px;color:var(--live)}#rec em{font-style:normal;color:var(--dim)}#rec:hover em{color:var(--ink)}
 #rec.off{color:var(--dim)}
 #dot{width:16px;height:16px;overflow:visible}
 .lede{margin:16px 0 4px}.status{color:var(--dim);margin-bottom:24px;min-height:21px}
@@ -26,26 +26,26 @@ button,input{font:inherit;color:inherit;background:none;border:0;padding:0}butto
 .search kbd{font:inherit;color:var(--faint);padding-right:14px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 170px 66px;gap:3px 18px;align-items:center;padding:9px 0}
 .title{position:relative;min-width:0}.title p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.title b{font-weight:400;color:var(--hot)}
+.title b{font-weight:400;color:var(--fresh)}
 .redact{position:absolute;inset:1px 0;width:100%;height:calc(100% - 2px);overflow:visible}
 .row small{font-size:11.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar{width:170px;height:16px;display:block;overflow:hidden}
-.t{text-align:right;color:var(--hot);font-variant-numeric:tabular-nums}
+.t{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
 .act{grid-column:2/4;display:flex;justify-content:flex-end;gap:16px;color:var(--dim);font-size:12px;opacity:0}
-.row:hover .act,.row:focus-within .act{opacity:1}.act button{min-height:24px}.act button:hover{color:var(--hot)}
+.row:hover .act,.row:focus-within .act{opacity:1}.act button{min-height:24px}.act button:hover{color:var(--fresh)}
 @media(hover:none){.act{opacity:1}}
 .empty{color:var(--dim);padding:26px 0}.empty b{color:var(--ink);font-weight:400;display:block}
-.rule{display:flex;gap:10px;align-items:center;padding:7px 0}.rule span{flex:1}.link{color:var(--hot);min-height:26px}.link:hover{color:var(--ink)}
+.rule{display:flex;gap:10px;align-items:center;padding:7px 0}.rule span{flex:1}.link{color:var(--fresh);min-height:26px}.link:hover{color:var(--ink)}
 .h{color:var(--ink);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px}.p{color:var(--dim);max-width:62ch;margin-bottom:14px}
-.add{display:flex;background:var(--panel);margin:6px 0 4px}.add input{flex:1;min-width:0;padding:10px 14px}.add button{padding:0 14px;color:var(--hot)}
-.err{color:var(--hot);min-height:21px}
-.item{display:flex;justify-content:space-between;gap:16px;padding:9px 0}.item small{display:block;color:var(--faint);font-size:11.5px}.item div:last-child{display:flex;gap:16px;flex:none;color:var(--dim)}.item button:hover{color:var(--hot)}
+.add{display:flex;background:var(--panel);margin:6px 0 4px}.add input{flex:1;min-width:0;padding:10px 14px}.add button{padding:0 14px;color:var(--fresh)}
+.err{color:var(--ink);min-height:21px}
+.item{display:flex;justify-content:space-between;gap:16px;padding:9px 0}.item small{display:block;color:var(--faint);font-size:11.5px}.item div:last-child{display:flex;gap:16px;flex:none;color:var(--dim)}.item button:hover{color:var(--fresh)}
 #toast{position:absolute;left:24px;right:24px;bottom:44px;background:#1c1a19;padding:10px 14px;display:flex;justify-content:space-between;gap:16px;opacity:0;pointer-events:none}
 #toast.on{pointer-events:auto}
 .foot{display:flex;justify-content:space-between;gap:12px;margin-top:14px;color:var(--faint);font-size:11.5px}
 .lab{padding:14px 2px 0;color:var(--foreground,CanvasText)}
 .lab .r{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.lab .r>span{color:var(--muted-foreground,GrayText);min-width:86px}
-.lab .r button{border:1px solid var(--border,#8886);border-radius:4px;padding:5px 10px}.lab .r button[aria-pressed=true]{background:var(--blood);border-color:var(--blood);color:#fff}
+.lab .r button{border:1px solid var(--border,#8886);border-radius:4px;padding:5px 10px}.lab .r button[aria-pressed=true]{background:var(--bruise);border-color:var(--bruise);color:#0c0c09}
 @media(max-width:600px){.app{padding:16px 14px 12px}.row{grid-template-columns:minmax(0,1fr) 66px;gap:3px 12px}.bar{grid-column:1/3;grid-row:2;width:100%}.row small{grid-row:3}.act{grid-column:1/3;grid-row:4;justify-content:flex-start}.t{grid-row:1;grid-column:2}#rec em{display:none}#toast{left:14px;right:14px}.lab .r>span{min-width:100%}}
 </style></head><body>
 <div class="app" id="app">
@@ -54,7 +54,7 @@ button,input{font:inherit;color:inherit;background:none;border:0;padding:0}butto
   <button id="rec" aria-pressed="true"><svg id="dot" viewBox="-8 -8 16 16" aria-hidden="true"><circle id="ring" r="4" fill="none" stroke="#ff4258" stroke-width="1.5" opacity="0"/><circle id="core" r="4" fill="#ff4258"/></svg><span id="recT">recording</span><em id="recA">/ pause</em></button></div>
  <p class="lede">today you spent <span class="tape" id="sum"></span> on <span class="tape" id="num"></span>.</p>
  <p class="status" id="status" role="status"></p>
- <div class="tabs" role="tablist" id="tabs"><button role="tab" id="t-history" aria-controls="history">history</button><button role="tab" id="t-library" aria-controls="library">library</button><button role="tab" id="t-suggestions" aria-controls="suggestions">suggestions</button><button role="tab" id="t-privacy" aria-controls="privacy">privacy</button><svg id="mark" aria-hidden="true"><path fill="#dc1f3a"/></svg></div>
+ <div class="tabs" role="tablist" id="tabs"><button role="tab" id="t-history" aria-controls="history">history</button><button role="tab" id="t-library" aria-controls="library">library</button><button role="tab" id="t-suggestions" aria-controls="suggestions">suggestions</button><button role="tab" id="t-privacy" aria-controls="privacy">privacy</button><svg id="mark" aria-hidden="true"><path fill="#859c14"/></svg></div>
  <div class="panel" id="history" role="tabpanel" aria-labelledby="t-history"><div class="search"><input id="q" aria-label="Search titles or URLs" placeholder="search titles or URLs" autocomplete="off"><kbd aria-hidden="true">/</kbd></div><div id="rows"></div><div class="empty" id="none" hidden></div></div>
  <div class="panel" id="library" role="tabpanel" aria-labelledby="t-library" hidden><p class="p">pages you imported or kept.</p><div id="lib"></div></div>
  <div class="panel" id="suggestions" role="tabpanel" aria-labelledby="t-suggestions" hidden><p class="p">picked from your library. fictional examples, nothing was sent to a model.</p><div id="sug"></div></div>
@@ -68,7 +68,14 @@ button,input{font:inherit;color:inherit;background:none;border:0;padding:0}butto
 </div>
 <script>
 'use strict';
-const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg', RED='#dc1f3a', BG='#0a0a0a';
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg', BRUISE='#859c14', BONE='#d8d0c0', BG='#0c0c09';
+/* Days since a visit and the color of its bar, as in ink.blood. */
+const AGES=[[0,0xc5e02b],[.5,0xa7bb10],[1.5,0x9ea40e],[4,0x938916],[9,0x837120],[30,0x705d2d]];
+function aged(days){
+  const i=AGES.findIndex(a=>days<a[0]);if(i<1)return '#'+AGES[i<0?5:0][1].toString(16);
+  const [f,a]=AGES[i-1],[t,b]=AGES[i],k=Math.max(0,(days-f)/(t-f));
+  return '#'+[16,8,0].map(s=>Math.round((a>>s&255)+((b>>s&255)-(a>>s&255))*k).toString(16).padStart(2,'0')).join('');
+}
 /* Motion. Tokens and the spring are copied from Blood 0.0.26, pkg/motion. All have bounce 0. */
 const M={SNAP:[.25,.2],SETTLE:[.3,.24],REFLOW:[.4,.32],GLIDE:[.28,.23],DRIFT:[.85,.6]};
 let slow=1, less=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -113,8 +120,8 @@ function torn(w,h,seed,r=1.6,step=9){
 function stripes(w,h,seed){let d='';for(let i=-1;i*9.5<w;i++){const x=i*9.5,a=noise(i+2,seed)*2,b=noise(i+2,seed+5)*2;d+=path([[x+6,a],[x+13,a],[x+7,h-b],[x,h-b]])}return d}
 function hatch(w,h){let d='';for(let x=-h;x<w;x+=5)d+=`M${x} ${h}L${x+h} 0`;return d}
 const el=(n,a={},p)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);p&&p.append(e);return e};
-function tape(node,text,seed){
-  let t=node._t;if(!t){node.textContent='';const s=el('svg',{'aria-hidden':'true',preserveAspectRatio:'none'},node);t=node._t={s,p:el('path',{fill:RED},s),x:document.createTextNode('')};node.append(t.x)}
+function tape(node,text,seed,color=BRUISE){
+  let t=node._t;if(!t){node.textContent='';const s=el('svg',{'aria-hidden':'true',preserveAspectRatio:'none'},node);t=node._t={s,p:el('path',{fill:color},s),x:document.createTextNode('')};node.append(t.x)}
   if(t.x.data===text)return;const len=t.x.data.length;t.x.data=text;
   if(len!==text.length){const w=node.offsetWidth;t.s.setAttribute('viewBox',`0 0 ${w} 22`);t.p.setAttribute('d',torn(w,22,seed))}
 }
@@ -124,13 +131,13 @@ const GLYPHS=[[0,[[0,0],[34,0],[34,11],[15,33],[34,33],[34,44],[0,44],[0,33],[19
 const rough=(pts,x,s)=>{const o=[];pts.forEach((a,i)=>{const b=pts[(i+1)%pts.length],n=Math.max(1,Math.round(Math.hypot(b[0]-a[0],b[1]-a[1])/8));for(let k=0;k<n;k++){const j=i*9+k;o.push([x+a[0]+(b[0]-a[0])*k/n+noise(j,s)*1.3-.6,1+a[1]+(b[1]-a[1])*k/n+noise(j,s+3)*1.3-.6])}});return path(o)};
 const CUTS=[[20,0,1,30],[27,0,1,21],[8,44,-1,24],[54,0,1,26],[47,44,-1,20],[82,44,-1,22],[104,0,1,24],[126,44,-1,20],[139,0,1,27],[158,44,-1,17],[172,0,1,30]];
 const cutPath=([x,y,dir,len],k)=>{const l=len*k,top=y?46:0;return path([[x-3,top-dir],[x+3,top-dir],[x-dir*l*.55,top+dir*l]])};
-function logo(){const s=$('logo');s.textContent='';GLYPHS.forEach(([x,p,hole],i)=>el('path',{fill:RED,'fill-rule':'evenodd',d:rough(p,x,i+1)+(hole?rough(hole,x,i+20):'')},s));
+function logo(){const s=$('logo');s.textContent='';GLYPHS.forEach(([x,p,hole],i)=>el('path',{fill:BRUISE,'fill-rule':'evenodd',d:rough(p,x,i+1)+(hole?rough(hole,x,i+20):'')},s));
   CUTS.forEach((c,i)=>{const p=el('path',{fill:BG},s);spring('cut'+i,1,M.REFLOW,k=>p.setAttribute('d',cutPath(c,Math.max(0,k))),0,180+i*35)})}
 $('logo').onpointerenter=()=>CUTS.forEach((c,i)=>spring('cut'+i,1,M.DRIFT,springs.get('cut'+i).paint,.25+noise(i,4)*.3));
 
 /* Synthetic state. */
-let id=0;const visit=(title,host,time,sec,mac='this Mac')=>({id:++id,title,host,time,sec,mac});
-const SEED=()=>[visit('Designing software that stays out of your way','example.com','00:02',420),visit('A field guide to attention','example.org','23:52',185,'another Mac'),visit('Notes on local-first applications','example.net','23:42',92),visit('How long is a short break?','blog.example.org','23:20',61)];
+let id=0;const visit=(title,host,time,sec,mac='this Mac',age=0)=>({id:++id,title,host,time,sec,mac,age});
+const SEED=()=>[visit('Designing software that stays out of your way','example.com','00:02',420),visit('A field guide to attention','example.org','23:52',185,'another Mac'),visit('Notes on local-first applications','example.net','23:42',92),visit('How long is a short break?','blog.example.org','yesterday',310,'this Mac',1),visit('A zebra never repeats its stripes','example.com','4 days ago',240,'this Mac',4),visit('Measuring time without guilt','example.net','9 days ago',365,'another Mac',9),visit('The quiet case for fewer tabs','example.org','a month ago',150,'this Mac',32)];
 const POOL=[['The quiet case for fewer tabs','example.com'],['Measuring time without guilt','example.net'],['A zebra never repeats its stripes','example.org']];
 let visits=SEED(),never=[],live=visits[0].id,on=true,mode='',query='',tab='history',pool=0,notice;
 const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s/60)%60,r=Math.round(s)%60;return h?h+'h '+m+'m':m?m+'m'+(r?' '+r+'s':''):r+'s'};
@@ -142,7 +149,7 @@ function make(v){
   const r=document.createElement('div');r.className='row';
   r.innerHTML='<div class="title"><p></p></div><svg class="bar" viewBox="0 0 170 16" preserveAspectRatio="none" aria-hidden="true"></svg><div class="t"></div><small></small><div class="act"><button data-a="open">open ↗</button><button data-a="copy">copy</button><button data-a="never">never record</button></div>';
   const bar=r.querySelector('.bar');el('path',{d:hatch(170,16),stroke:'#393532','stroke-width':1.4},bar);
-  const fill=el('svg',{height:16,width:0},bar);const ink=el('path',{fill:RED,d:stripes(180,16,v.id)},fill);
+  const fill=el('svg',{height:16,width:0},bar);const ink=el('path',{fill:aged(v.age),d:stripes(180,16,v.id)},fill);
   r.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-label',b.textContent+': '+v.title);b.onclick=()=>act(b,v)});
   return {r,fill,ink,title:r.querySelector('p'),t:r.querySelector('.t'),small:r.querySelector('small')};
 }
@@ -155,7 +162,7 @@ function draw({enter=false}={}){
     let n=nodes.get(v.id);const fresh=!n;if(fresh)nodes.set(v.id,n=make(v));
     if(box.children[i]!==n.r)box.insertBefore(n.r,box.children[i]||null);
     mark(n.title,v.title);n.t.textContent=fmt(v.sec);n.small.textContent=`${v.host} · ${v.time} · ${v.mac}`;
-    n.ink.setAttribute('fill',v.id===live&&!counting()?'#8d8884':RED);
+    n.ink.setAttribute('fill',v.id===live&&!counting()?'#8d8884':aged(v.age));
     const w=x=>n.fill.setAttribute('width',Math.max(0,x));
     fresh?spring('bar'+v.id,170*v.sec/max,M.DRIFT,w,0,enter?320+i*70:80):spring('bar'+v.id,170*v.sec/max,M.REFLOW,w);
     if(fresh)anim(n.r,[{opacity:0},{opacity:1}],M.SETTLE,{delay:enter?260+i*70:0,fade:true});
@@ -164,7 +171,7 @@ function draw({enter=false}={}){
   const none=$('none'),empty=!list.length;if(empty){none.innerHTML='<b></b><span></span>';none.firstChild.textContent=query.trim()?'no matching visits':'no visits to show';none.lastChild.textContent=query.trim()?'try a different title or URL.':'spend a few seconds on a page, or remove a rule in privacy.';if(none.hidden)anim(none,[{opacity:0},{opacity:1}],M.SETTLE,{fade:true})}none.hidden=!empty;
   totals();status();
 }
-function totals(){const a=visits.filter(v=>!hidden(v));tape($('sum'),fmt(a.reduce((s,v)=>s+v.sec,0)),3);tape($('num'),a.length+(a.length===1?' page':' pages'),7)}
+function totals(){const a=visits.filter(v=>!hidden(v)&&v.age<1);tape($('sum'),fmt(a.reduce((s,v)=>s+v.sec,0)),3);tape($('num'),a.length+(a.length===1?' page':' pages'),7)}
 let said='';
 function status(){
   const v=visits.find(v=>v.id===live);
@@ -202,14 +209,14 @@ function exclude(domain){
   const done=()=>{never.push(domain);rules(domain);draw();toast(`${domain} is hidden from history. nothing was deleted.`,()=>allow(domain))};
   const on=hit.map(v=>nodes.get(v.id)).filter(Boolean);
   if(less||tab!=='history'||!on.length)return done();
-  on.forEach((n,i)=>{const box=n.title.parentNode,w=box.offsetWidth,h=box.offsetHeight-2,s=el('svg',{class:'redact',viewBox:`0 0 ${w} ${h}`,preserveAspectRatio:'none'},box);el('path',{fill:RED,d:torn(w,h,i+30,2.4,11)},s);wipe(s,{delay:i*60})});
+  on.forEach((n,i)=>{const box=n.title.parentNode,w=box.offsetWidth,h=box.offsetHeight-2,s=el('svg',{class:'redact',viewBox:`0 0 ${w} ${h}`,preserveAspectRatio:'none'},box);el('path',{fill:BONE,d:torn(w,h,i+30,2.4,11)},s);wipe(s,{delay:i*60})});
   setTimeout(done,(560+on.length*60)*slow);
 }
 function allow(domain){never=never.filter(d=>d!==domain);rules();draw();hush()}
 let bye;function toast(text,undo){$('toastT').textContent=text;$('undo').onclick=undo;const t=$('toast');t.classList.add('on');t.style.opacity=1;anim(t,less?[{opacity:0},{opacity:1}]:[{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'none'}],M.SETTLE,{fade:true});clearTimeout(bye);bye=setTimeout(hush,6000)}
 function hush(){const t=$('toast');if(!t.classList.contains('on'))return;t.classList.remove('on');t.style.opacity=0;anim(t,[{opacity:1},{opacity:0}],M.SETTLE,{out:true,fade:true})}
 function rules(added){const box=$('rules');box.textContent='';if(!never.length){box.innerHTML='<p class="empty" style="padding:4px 0">no rules yet.</p>';return}
-  never.forEach((d,i)=>{const r=document.createElement('div');r.className='rule';const s=document.createElement('span'),t=document.createElement('span'),b=document.createElement('button');t.className='tape';b.className='link';b.textContent='remove';b.setAttribute('aria-label','remove '+d);b.onclick=()=>allow(d);s.append(t);r.append(s,b);box.append(r);tape(t,d,i+11);if(d===added)wipe(t)})}
+  never.forEach((d,i)=>{const r=document.createElement('div');r.className='rule';const s=document.createElement('span'),t=document.createElement('span'),b=document.createElement('button');t.className='tape';b.className='link';b.textContent='remove';b.setAttribute('aria-label','remove '+d);b.onclick=()=>allow(d);s.append(t);r.append(s,b);box.append(r);tape(t,d,i+11,BONE);if(d===added)wipe(t)})}
 $('add').onsubmit=e=>{e.preventDefault();const d=$('dom').value.trim().toLowerCase(),ok=/^(?=.{3,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(d);
   $('err').textContent=!ok?'use a domain such as example.com, without https:// or *.':never.includes(d)?'this domain is already on the list.':'';if($('err').textContent)return;$('dom').value='';exclude(d)};
 function items(box,list,actions){list.forEach(([a,b])=>{const r=document.createElement('div');r.className='item';const l=document.createElement('div'),c=document.createElement('div'),s=document.createElement('small');l.textContent=a;s.textContent=b;l.append(s);r.append(l,c);actions.forEach(([word,answer])=>{const x=document.createElement('button');x.textContent=word;x.setAttribute('aria-label',word+': '+a);x.onclick=()=>{c.innerHTML='<span class="tape"></span>';tape(c.firstChild,answer,a.length);wipe(c.firstChild)};c.append(x)});box.append(r)})}
